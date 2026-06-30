@@ -20,6 +20,16 @@ export interface ValidatorIR {
     bucket?: string;
     /** Column modifiers (`.unique()`, `.default()`, `.nullable()`, …) when present. */
     column?: ColumnMetaIR;
+
+    /**
+     * `true` when this validator carries a `.check(...)` refinement. The predicate
+     * is a runtime closure the AST→IR step can't represent, so the node keeps its
+     * base `kind` but records the refinement's presence here. The AOT args-validator
+     * compiler declines any node with this flag (compiling it would silently skip
+     * the predicate). `.meta(...)` is pure metadata with no parse effect and does
+     * NOT set this.
+     */
+    hasRefinement?: boolean;
     /** For `v.optional(inner)` / `v.array(inner)`. */
     inner?: ValidatorIR;
     /** For `v.record(key, value)`. */
@@ -126,11 +136,23 @@ export interface TableIR {
     searchIndexes: ReadonlyArray<SearchIndexIR>;
     shape: Record<string, ValidatorIR>;
     shardMode: "global" | "root" | { field: string; kind: "shardBy" };
+    /** Set when the chain carried `.softDelete()` — the marker column's name (default `deletedAt`). The column is injected into `shape` so `Doc_*` carries it. */
+    softDelete?: { field: string };
     /** Vector indexes declared inline via `.vectorize()` (DSL Shape A). */
     vectorIndexes: ReadonlyArray<VectorIndexIR>;
 }
 
+/** The Cloudflare DO data-residency jurisdictions the schema may declare. Canonical literal set for the codegen package. */
+export type JurisdictionIR = "eu" | "fedramp" | "us";
+
 export interface SchemaIR {
+    /**
+     * Cloudflare data-residency jurisdiction declared via
+     * `defineSchema(...).jurisdiction("…")`. Emitted into the generated worker's
+     * `createWorker({ jurisdiction })` (and `ctx.scheduler` / `ctx.containers`).
+     * Absent ⇒ un-pinned.
+     */
+    jurisdiction?: JurisdictionIR;
     tables: ReadonlyArray<TableIR>;
     /** All vector indexes (inline Shape A hoisted + standalone Shape B), flattened. */
     vectorIndexes: ReadonlyArray<VectorIndexIR>;
@@ -183,6 +205,63 @@ export interface MigrationIR {
     id: string;
     /** Table the migration iterates; `""` when not a static string literal. */
     table: string;
+}
+
+/**
+ * A `defineShape({...})` declaration discovered in `lunora/shapes.ts`
+ * (local-first sync engine, Phase 7). The emitted `LUNORA_SHAPES` registry keys
+ * on {@link ShapeIR.exportName}; the generated DO's `resolveShape` override
+ * dispatches a `shape_subscribe` to the matching registered shape. Discovery is
+ * marker-driven (the `__lunoraShape` brand) — no field metadata is lifted here
+ * because the runtime object (`columns`/`compileWhere`) carries the authority.
+ */
+export interface ShapeIR {
+    /** Export binding name — the shape's registry key and import member. */
+    exportName: string;
+    /** Path relative to `&lt;projectRoot>/lunora/` without extension — always `"shapes"`. */
+    filePath: string;
+
+    /**
+     * The `table` string literal from the `defineShape({ table })` call, lifted
+     * only for static advisor lints (the runtime object stays authoritative).
+     * `undefined` when `table` is not a plain string literal — lints skip those.
+     */
+    table?: string;
+}
+
+/**
+ * A `defineMutator({...})` declaration discovered in `lunora/mutators.ts`
+ * (local-first sync engine, Phase 7). The emitted registry registers the
+ * authoritative `server` impl into the DO's `LUNORA_FUNCTIONS` table (so
+ * `handleRpc` transaction-wraps it) and records its path in
+ * `LUNORA_MUTATOR_PATHS` so the DO's `isCustomMutator` override routes the
+ * client-watermark push protocol. The client `client` impl is split into the
+ * browser bundle separately — only the path crosses to the server side.
+ */
+export interface MutatorIR {
+    /** Export binding name — the mutator's registry key and import member. */
+    exportName: string;
+    /** Path relative to `&lt;projectRoot>/lunora/` without extension — always `"mutators"`. */
+    filePath: string;
+}
+
+/**
+ * A whole-row `ctx.db.replace(id, document)` write discovered inside a custom
+ * mutator's inline `server` impl (`lunora/mutators.ts`) — the input the
+ * `mutator_full_row_replace` advisor lint consumes. A `replace` overwrites the
+ * entire row, so a concurrent edit to a different column on a synced table is
+ * clobbered; `ctx.db.patch(id, { field })` merges at the column level instead.
+ * Structurally identical to `AdvisorMutatorWrite` so it passes straight through
+ * to the advisor without conversion, exactly as `InsertWriteIR` does for
+ * `AdvisorInsertWrite`.
+ */
+export interface MutatorWriteIR {
+    /** The mutator export whose `server` impl performs the replace, e.g. `renameChannel`. */
+    exportName: string;
+    /** Openable source path the replace appears in — always `lunora/mutators.ts`. */
+    file: string;
+    /** 1-based line of the `replace(...)` call. */
+    line: number;
 }
 
 /**
@@ -282,6 +361,85 @@ export interface WorkflowIR {
      * definition overrides it.
      */
     name: string;
+
+    /**
+     * Durable step labels lifted from the handler body — the first string-literal
+     * argument of every `ctx.step.do` / `.sleep` / `.sleepUntil` / `.waitForEvent`
+     * call. Feeds the duplicate-step-name lint, which flags a name used twice
+     * (Cloudflare memoizes by name, so the second call silently returns the
+     * first's cached result). Calls with a non-literal name are omitted (not
+     * statically comparable).
+     */
+    steps: ReadonlyArray<WorkflowStepIR>;
+}
+
+/** One durable step call lifted from a workflow handler body (the use side of {@link WorkflowIR.steps}). */
+export interface WorkflowStepIR {
+    /** 1-based line of the durable step call. */
+    line: number;
+    /** The native step method invoked: `do` / `sleep` / `sleepUntil` / `waitForEvent`. */
+    method: string;
+    /** The step's static label (the first string-literal argument). */
+    name: string;
+}
+
+/**
+ * A queue lifted from a `defineQueue()` export in `lunora/queues.ts`. Carries
+ * what the emitters and the config layer need to wire the typed `ctx.queues`
+ * producer, the generated worker `queue()` dispatch, and the wrangler
+ * `queues.producers[]` / `queues.consumers[]` entries. Like workflows, a queue
+ * is NOT a Durable Object — wrangler gets only `queues.*` entries. Names are
+ * derived via `@lunora/queue`'s shared helpers so codegen and the config layer
+ * can never disagree.
+ */
+export interface QueueIR {
+    /** The Cloudflare `Queue` producer binding name, e.g. `QUEUE_EMAIL`. */
+    bindingName: string;
+    /** The `lunora/queues.ts` export name, e.g. `emailQueue`. */
+    exportName: string;
+    /** How the queue is consumed: `"push"` (a worker `queue()` handler) or `"pull"` (external HTTP). */
+    mode: "pull" | "push";
+
+    /**
+     * The stable wrangler queue name (`queues.producers[].queue`). Defaults to
+     * the kebab-cased export name (`emailQueue` → `email-queue`); a static
+     * `name:` literal in the definition overrides it.
+     */
+    name: string;
+    /** Push-consumer batch/retry tuning, mirrored onto the wrangler `queues.consumers[]` entry. */
+    tuning: {
+        deadLetterQueue?: string;
+        maxBatchSize?: number;
+        maxBatchTimeout?: number;
+        maxRetries?: number;
+        retryDelay?: number;
+    };
+}
+
+/**
+ * The feature-flag provider declared by the default export of `lunora/flags.ts`
+ * (`defineFlags({ provider, … })`). Discovery is **metadata-only** — codegen
+ * imports the real module at runtime for the provider value; this IR exists so
+ * the config layer can reconcile/validate the wrangler `flagship` binding when
+ * the app uses Flagship in binding mode. A `custom` provider (any other
+ * OpenFeature factory) carries no binding to reconcile.
+ */
+export interface FlagsIR {
+    /**
+     * The wrangler `flagship[].binding` name — set **only** for a flagship
+     * `provider` in binding mode (`flagshipProvider({ binding: "FLAGS" })`). The
+     * config layer hints/validates a matching `flagship` binding from this.
+     */
+    bindingName?: string;
+
+    /**
+     * Flagship operating mode — `"binding"` (wrangler binding, needs a
+     * `flagship` entry) or `"http"` (no binding); `undefined` for a `custom`
+     * provider or when the mode can't be read statically.
+     */
+    mode?: "binding" | "http";
+    /** `"flagship"` when the provider is `flagshipProvider(...)`, else `"custom"` (any other OpenFeature provider factory). */
+    provider: "custom" | "flagship";
 }
 
 /**
@@ -380,6 +538,27 @@ export interface NondeterministicCallIR {
     /** Which procedure kind the call lives in — only `query`/`mutation` handlers are recorded. */
     kind: "mutation" | "query";
     /** 1-based line of the call, or `0` when unknown. */
+    line: number;
+}
+
+/**
+ * One `ctx.r2sql` access lexically inside a `query`/`mutation` handler — the
+ * `r2sql_outside_action` advisor lint input. Structurally identical to the
+ * advisor's `AdvisorR2sqlCall` (same field set) so values pass straight through
+ * `lintSchema` without conversion, exactly as `NondeterministicCallIR` does.
+ * Only `query`/`mutation` handlers are recorded; `action(...)` is the intended
+ * home for `ctx.r2sql` and is skipped.
+ */
+export interface R2sqlCallIR {
+    /** The accessed `ctx.r2sql` surface, e.g. `ctx.r2sql.query` / `ctx.r2sql.from`. */
+    callee: string;
+    /** Export binding name of the function performing the access. */
+    exportName: string;
+    /** Source file relative to the lunora dir, without extension (the api namespace). */
+    file: string;
+    /** Which procedure kind the access lives in — only `query`/`mutation` handlers are recorded. */
+    kind: "mutation" | "query";
+    /** 1-based line of the access, or `0` when unknown. */
     line: number;
 }
 

@@ -51,6 +51,7 @@ import { TableEditor } from "../features/data/table-editor";
 import { ExportImportPanel } from "../features/database/export-import";
 import { MigrationsPanel } from "../features/database/migrations";
 import { PitrPanel } from "../features/database/pitr-panel";
+import { FlagsPanel } from "../features/flags/flags-panel";
 import { FunctionRunner } from "../features/functions/function-runner";
 import { FunctionStatsPanel } from "../features/functions/function-stats";
 import { HomePanel } from "../features/home/home-panel";
@@ -63,6 +64,7 @@ import { SchedulePanel } from "../features/logs/schedule-panel";
 import SubscriptionsPanel from "../features/logs/subscriptions-panel";
 import { PaymentsPanel } from "../features/payments/payments-panel";
 import { PermissionsPanel } from "../features/permissions/permissions-panel";
+import QueuesPanel from "../features/queues/queues-panel";
 import DashboardsPanel from "../features/reports/dashboards-panel";
 import { HealthPanel } from "../features/reports/health-panel";
 import { MetricsPanel } from "../features/reports/metrics-panel";
@@ -77,6 +79,7 @@ import useStudioFeatures from "../hooks/use-studio-features";
 import { useT } from "../i18n/i18n-context";
 import { StudioI18nProvider } from "../i18n/i18n-provider";
 import type { StudioFeaturesResult } from "../lib/admin";
+import { validateDataViewSearch } from "../lib/data-view-params";
 import { fireAndForget } from "../lib/internal";
 import type { FunctionDescriptor } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -94,6 +97,7 @@ type StudioTab =
     | "drains"
     | "export"
     | "files"
+    | "flags"
     | "functions"
     | "health"
     | "home"
@@ -106,6 +110,7 @@ type StudioTab =
     | "payments"
     | "permissions"
     | "pitr"
+    | "queues"
     | "realtime"
     | "rls"
     | "schedule"
@@ -263,6 +268,7 @@ const TAB_ICONS: Record<StudioTab, ReactNode> = {
     ),
     export: <path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
     files: <path d="M4 7a2 2 0 0 1 2-2h3l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z" />,
+    flags: <path d="M6 21V4m0 0h11l-2 3 2 3H6" />,
     functions: <path d="m9 8-4 4 4 4m6-8 4 4-4 4" />,
     health: <path d="M3 12h4l2 6 4-14 2 8h6" />,
     home: <path d="M3 11.5 12 4l9 7.5M5 10v9a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-9" />,
@@ -275,6 +281,7 @@ const TAB_ICONS: Record<StudioTab, ReactNode> = {
     organizations: <path d="M3 21V8l6-4 6 4v13M9 21v-5h2v5M15 11h6v10M18 14v.01M18 17v.01M6 9v.01M6 12v.01M6 15v.01" />,
     permissions: <path d="M12 3 5 6v5c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Zm-3 8 2.2 2.2L15 9.5M8.5 16h7" />,
     pitr: <path d="M12 21a9 9 0 1 0-9-9M12 7.5V12l3 2M3 12l-2-2m2 2 2-2" />,
+    queues: <path d="M4 6h16M4 10h16M4 14h10M4 18h10m4-2 3 2-3 2v-4Z" />,
     realtime: <path d="M5 12a7 7 0 0 1 14 0M8 12a4 4 0 0 1 8 0M12 12v8m0-8a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" />,
     rls: <path d="M12 3 5 6v5c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3ZM8.5 10h7M8.5 13h7" />,
     schedule: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13.5V12l4 2" />,
@@ -304,12 +311,12 @@ type NavGroup = { readonly key: NavGroupKey; readonly tabs: ReadonlyArray<Studio
 const NAV_GROUPS: readonly [NavGroup, ...NavGroup[]] = [
     { key: "overview", tabs: ["home", "dashboards"] },
     { key: "database", tabs: ["data", "sql", "schema", "migrations", "vectors", "pitr", "export"] },
-    { key: "functions", tabs: ["functions", "api", "workflows"] },
+    { key: "functions", tabs: ["functions", "api", "workflows", "queues"] },
     { key: "auth", tabs: ["users", "organizations", "authSessions", "authConfig"] },
     { key: "storage", tabs: ["files", "storageRules"] },
     { key: "observability", tabs: ["logs", "audit", "realtime", "metrics", "analytics", "health"] },
     { key: "advisors", tabs: ["security", "rls", "permissions", "insights"] },
-    { key: "operations", tabs: ["schedule", "mail", "drains", "payments"] },
+    { key: "operations", tabs: ["schedule", "mail", "drains", "payments", "flags"] },
     { key: "settings", tabs: ["settings"] },
 ];
 
@@ -325,8 +332,10 @@ const NAV_GROUPS: readonly [NavGroup, ...NavGroup[]] = [
  */
 const TAB_FEATURE: Partial<Record<StudioTab, keyof StudioFeaturesResult>> = {
     files: "storage",
+    flags: "flags",
     mail: "mail",
     payments: "payments",
+    queues: "queues",
     schedule: "scheduler",
     storageRules: "storage",
     vectors: "vectors",
@@ -363,6 +372,7 @@ const TABS = [
     "functions",
     "api",
     "workflows",
+    "queues",
     "schema",
     "migrations",
     "vectors",
@@ -389,6 +399,7 @@ const TABS = [
     "audit",
     "schedule",
     "drains",
+    "flags",
     "settings",
 ] as const;
 
@@ -719,6 +730,7 @@ const StudioLayout = (): ReactElement => {
         drains: t("Log drains"),
         export: t("Export / Import"),
         files: t("Files"),
+        flags: t("Flags"),
         functions: t("Functions"),
         health: t("Health"),
         home: t("Home"),
@@ -731,6 +743,7 @@ const StudioLayout = (): ReactElement => {
         mail: t("Mail"),
         payments: t("Payments"),
         permissions: t("Permissions"),
+        queues: t("Queues"),
         realtime: t("Realtime"),
         rls: t("RLS Policies"),
         schedule: t("Scheduled"),
@@ -768,6 +781,7 @@ const StudioLayout = (): ReactElement => {
         drains: t("Forward logs to Logpush, Tail Workers, or a webhook collector."),
         export: t("Export a shard to NDJSON, or import rows from it."),
         files: t("Browse objects in your R2 storage buckets."),
+        flags: t("Inspect feature flags and their live evaluation under a targeting context."),
         functions: t("Run registered queries, mutations, and actions."),
         health: t("At-a-glance connection, error, and shard signals."),
         home: t("Connection, health, and advisor summary for your deployment."),
@@ -780,6 +794,7 @@ const StudioLayout = (): ReactElement => {
         mail: t("Email your app sent, captured in dev."),
         payments: t("Synced customers, subscriptions, and webhook events."),
         permissions: t("Inspect access policies per table, and probe a function as any identity."),
+        queues: t("Inspect declared Cloudflare Queues — their producer bindings, consumer mode, and dead-letter queue."),
         realtime: t("Active WebSocket subscriptions on this shard."),
         rls: t("Inspect row-level-security policies and roles, per table."),
         schedule: t("Inspect and cancel scheduled jobs."),
@@ -984,6 +999,7 @@ const buildRouter = ({
         drains: <LogDrainsPanel />,
         export: <ExportImportPanel initialShardKey={initialShardKey} />,
         files: <FileBrowser />,
+        flags: <FlagsPanel initialShardKey={initialShardKey} />,
         functions: (
             <div className="flex flex-col gap-8">
                 <FunctionStatsPanel functions={functions} initialShardKey={initialShardKey} />
@@ -1001,6 +1017,7 @@ const buildRouter = ({
         pitr: <PitrPanel initialShardKey={initialShardKey} />,
         mail: <MailPanel />,
         payments: <PaymentsPanel />,
+        queues: <QueuesPanel />,
         realtime: <SubscriptionsPanel initialShardKey={initialShardKey} />,
         rls: <RlsPanel />,
         schedule: <SchedulePanel loadCronJobs={scheduledCron} scheduledCancel={scheduledCancel} scheduledLoad={scheduledLoad} />,
@@ -1022,13 +1039,29 @@ const buildRouter = ({
         path: "/",
     });
 
-    const tabRoutes = TABS.map((tab) =>
-        createRoute({
+    const tabRoutes = TABS.map((tab) => {
+        // The data browser stores its whole view (table / tier / shard / search /
+        // sort / filters) in the URL; the `/data` route validates + normalises
+        // those params at the router boundary (`validateDataViewSearch`) so
+        // malformed or legacy links are sanitised once and the panel reads a typed,
+        // trustworthy search instead of a raw record. Branched (rather than a
+        // spread into one `createRoute`) because the route-property-order lint can't
+        // analyse a spread element.
+        if (tab === "data") {
+            return createRoute({
+                component: () => panels[tab],
+                getParentRoute: () => rootRoute,
+                path: `/${tab}`,
+                validateSearch: validateDataViewSearch,
+            });
+        }
+
+        return createRoute({
             component: () => panels[tab],
             getParentRoute: () => rootRoute,
             path: `/${tab}`,
-        }),
-    );
+        });
+    });
 
     const routeTree = rootRoute.addChildren([indexRoute, ...tabRoutes]);
     // Browser when a DOM `window` exists; an in-memory history under SSR/tests.

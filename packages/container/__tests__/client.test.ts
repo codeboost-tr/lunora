@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContainerNamespaceLike } from "../src/index";
 import { createContainerContext, createContainerTestContext } from "../src/index";
 
+const JURISDICTION_UNSUPPORTED = /does not support jurisdiction/;
+
 /** A fake DO namespace recording which instance names were targeted. */
 const fakeNamespace = (): { names: string[]; namespace: ContainerNamespaceLike; requests: Request[] } => {
     const names: string[] = [];
@@ -108,6 +110,43 @@ describe(createContainerContext, () => {
 
         expect(() => containers.transcoder!.get("a")).toThrow('no "CONTAINER_TRANSCODER" Durable Object binding found');
     });
+
+    it("routes through a jurisdiction-pinned subnamespace when configured", async () => {
+        expect.assertions(2);
+
+        const inner = fakeNamespace();
+        const jurisdictionCalls: string[] = [];
+        const namespace: ContainerNamespaceLike = {
+            get: () => {
+                throw new Error("should resolve via the jurisdiction subnamespace, not the root namespace");
+            },
+            idFromName: () => {
+                throw new Error("should resolve via the jurisdiction subnamespace, not the root namespace");
+            },
+            jurisdiction: (j) => {
+                jurisdictionCalls.push(j);
+
+                return inner.namespace;
+            },
+        };
+
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: namespace }, [{ binding: "CONTAINER_TRANSCODER", exportName: "transcoder" }], "us");
+
+        await containers.transcoder!.get("video-42").fetch("/transcode", { method: "POST" });
+
+        expect(jurisdictionCalls).toStrictEqual(["us"]);
+        expect(inner.names).toStrictEqual(["video-42"]);
+    });
+
+    it("fails closed when the binding lacks jurisdiction support", () => {
+        expect.assertions(1);
+
+        const { namespace } = fakeNamespace();
+
+        expect(() =>
+            createContainerContext({ CONTAINER_TRANSCODER: namespace }, [{ binding: "CONTAINER_TRANSCODER", exportName: "transcoder" }], "eu"),
+        ).toThrow(JURISDICTION_UNSUPPORTED);
+    });
 });
 
 describe("ctx.containers.<name>.get() lifecycle controls", () => {
@@ -176,6 +215,75 @@ describe("ctx.containers.<name>.get() lifecycle controls", () => {
         ]).transcoder!.get("a");
 
         await expect(handle.stop()).rejects.toThrow("does not expose stop()");
+    });
+
+    it("forwards renewActivityTimeout and the egress controls to the DO with the right args", async () => {
+        expect.assertions(2);
+
+        const calls: { arg: unknown; method: string }[] = [];
+        const recordVoid =
+            (method: string) =>
+            async (arg?: unknown): Promise<void> => {
+                calls.push({ arg, method });
+            };
+        const egressNamespace: ContainerNamespaceLike = {
+            get: () => {
+                return {
+                    allowHost: recordVoid("allowHost"),
+                    denyHost: recordVoid("denyHost"),
+                    fetch: async () => new Response("ok"),
+                    removeAllowedHost: recordVoid("removeAllowedHost"),
+                    removeDeniedHost: recordVoid("removeDeniedHost"),
+                    renewActivityTimeout: recordVoid("renewActivityTimeout"),
+                    setAllowedHosts: recordVoid("setAllowedHosts"),
+                    setDeniedHosts: recordVoid("setDeniedHosts"),
+                };
+            },
+            idFromName: (name) => name,
+        };
+
+        const handle = createContainerContext({ CONTAINER_TRANSCODER: egressNamespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" },
+        ]).transcoder!.get("video-1");
+
+        await handle.renewActivityTimeout();
+        await handle.egress.allow("api.stripe.com");
+        await handle.egress.deny("evil.com");
+        await handle.egress.setAllowed(["a.com", "b.com"]);
+        await handle.egress.setDenied(["c.com"]);
+        await handle.egress.removeAllowed("a.com");
+        await handle.egress.removeDenied("c.com");
+
+        expect(calls.map((call) => call.method)).toStrictEqual([
+            "renewActivityTimeout",
+            "allowHost",
+            "denyHost",
+            "setAllowedHosts",
+            "setDeniedHosts",
+            "removeAllowedHost",
+            "removeDeniedHost",
+        ]);
+        // ReadonlyArray args are copied to a fresh mutable array before the RPC.
+        expect(calls.find((call) => call.method === "setAllowedHosts")!.arg).toStrictEqual(["a.com", "b.com"]);
+    });
+
+    it("routes .port(n) requests with the cf-container-target-port header across get/any/pool", async () => {
+        expect.assertions(4);
+
+        const { namespace, requests } = fakeNamespace();
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: namespace }, [
+            { binding: "CONTAINER_TRANSCODER", exportName: "transcoder", maxInstances: 3 },
+        ]);
+
+        await containers.transcoder!.get("video-1").port(9090).fetch("/admin");
+        await containers.transcoder!.any().port(7000).fetch("/admin");
+        await containers.transcoder!.pool().port(6000).fetch("/admin");
+        await containers.transcoder!.get("video-1").fetch("/no-port");
+
+        expect(requests[0]!.headers.get("cf-container-target-port")).toBe("9090");
+        expect(requests[1]!.headers.get("cf-container-target-port")).toBe("7000");
+        expect(requests[2]!.headers.get("cf-container-target-port")).toBe("6000");
+        expect(requests[3]!.headers.get("cf-container-target-port")).toBeNull();
     });
 });
 
@@ -328,6 +436,148 @@ describe("ctx.containers.<name>.pool()", () => {
         ]);
 
         const response = await containers.transcoder!.pool({ attempts: 2, backoffMs: 0, retryOn: (r) => r.status === 429 }).fetch("/probe");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(2);
+    });
+});
+
+/** A namespace that records targeted instance names and plays scripted steps, for the cold-start retry. */
+const coldStartNamespace = (steps: ReadonlyArray<() => Promise<Response>>): { calls: number; names: string[]; namespace: ContainerNamespaceLike } => {
+    const state = { calls: 0 };
+    const names: string[] = [];
+
+    return {
+        get calls() {
+            return state.calls;
+        },
+        names,
+        namespace: {
+            get: () => {
+                return {
+                    fetch: async () => {
+                        const step = steps[Math.min(state.calls, steps.length - 1)]!;
+
+                        state.calls += 1;
+
+                        return step();
+                    },
+                };
+            },
+            idFromName: (name: string) => {
+                names.push(name);
+
+                return name;
+            },
+        },
+    };
+};
+
+describe("ctx.containers.<name>.get()/.any() cold-start retry", () => {
+    const ok = async (): Promise<Response> => new Response("ok");
+    // The exact transients `@cloudflare/containers` surfaces while an instance provisions.
+    const noInstance = async (): Promise<Response> =>
+        new Response("There is no Container instance available at this time.\nThis is likely because…", { status: 503 });
+    const startFailure = async (): Promise<Response> => new Response("Failed to start container: boom", { status: 500 });
+    const rateLimited = async (): Promise<Response> => new Response("rate limited", { status: 429 });
+    const notListening = (): Promise<Response> => Promise.reject(new Error("the container is not listening"));
+    const appError = async (): Promise<Response> => new Response("app exploded", { status: 503 });
+
+    const transcoder = { binding: "CONTAINER_TRANSCODER", exportName: "transcoder" };
+
+    it("retries the no-instance 503 on the same instance until it provisions", async () => {
+        expect.assertions(3);
+
+        const scripted = coldStartNamespace([noInstance, noInstance, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { backoffMs: 0 }).fetch("/transcode");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(3);
+        // The same named instance is re-targeted every attempt (it's the one provisioning).
+        expect(new Set(scripted.names)).toStrictEqual(new Set(["video-1"]));
+    });
+
+    it("retries a thrown 'not listening' cold-start error and recovers", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([notListening, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { backoffMs: 0 }).fetch("/transcode");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(2);
+    });
+
+    it("retries the start-failure 500 and the rate-limited 429", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([startFailure, rateLimited, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { attempts: 3, backoffMs: 0 }).fetch("/transcode");
+
+        await expect(response.text()).resolves.toBe("ok");
+        expect(scripted.calls).toBe(3);
+    });
+
+    it("does NOT retry a plain app 5xx without the cold-start sentinel", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([appError, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { backoffMs: 0 }).fetch("/transcode");
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(1);
+    });
+
+    it("returns the last transient response when attempts are exhausted", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([noInstance]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { attempts: 2, backoffMs: 0 }).fetch("/transcode");
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(2);
+    });
+
+    it("disables the retry with attempts: 1", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([noInstance, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { attempts: 1, backoffMs: 0 }).fetch("/transcode");
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(1);
+    });
+
+    it("sends a pre-built Request exactly once (a one-shot body is not replayable)", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([noInstance, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.get("video-1", { backoffMs: 0 }).fetch(new Request("https://container/transcode", { method: "POST" }));
+
+        expect(response.status).toBe(503);
+        expect(scripted.calls).toBe(1);
+    });
+
+    it("applies the cold-start retry to .any() too", async () => {
+        expect.assertions(2);
+
+        const scripted = coldStartNamespace([noInstance, ok]);
+        const containers = createContainerContext({ CONTAINER_TRANSCODER: scripted.namespace }, [transcoder]);
+
+        const response = await containers.transcoder!.any(3, { backoffMs: 0 }).fetch("/probe");
 
         await expect(response.text()).resolves.toBe("ok");
         expect(scripted.calls).toBe(2);

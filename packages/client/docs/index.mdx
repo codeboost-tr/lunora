@@ -63,15 +63,66 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 new LunoraClient({ url, persistence: createAsyncStoragePersistence({ storage: AsyncStorage }) });
 ```
 
+A queued write that is replayed after a reload — or evicted on overflow, or
+discarded on an identity change — has no live `mutation()` Promise left to
+reject, so its rolled-back optimistic row would vanish silently. Subscribe to
+`onMutationSettled` for a durable, per-write terminal verdict (`committed` /
+`rejected`, with `hadAwaiter: false` for those orphaned replays) and surface the
+rejection in your UI:
+
+```ts
+client.onMutationSettled((event) => {
+    if (event.status === "rejected") {
+        toast.error(`Couldn't save your change (${event.code ?? "error"}).`);
+    }
+});
+```
+
 See [Offline-first](/docs/concepts/offline-first) for the full reads + writes story.
 
 ## Optimistic updates
 
 `client.mutation(fn, args, { optimistic: (current) => next })` patches the
-matching subscription's cache immediately and rolls back if the server rejects
-the call. To patch several subscribed queries from one mutation, pass
-`optimisticUpdate` instead — it receives an `OptimisticLocalStore` over the
-live cache, and every write is rolled back atomically on failure.
+matching subscription's cache immediately, then reconciles it **gaplessly**: the
+patch is recorded as a rebaseable layer, so an unrelated server delta that lands
+while the write is still pending is re-folded _under_ it (your change never
+flickers away and back), and the layer is dropped the moment a server frame whose
+`cursor` reaches the write's committed cursor arrives — the server echoes that
+cursor on the mutation response, so the drop is keyed on confirmed server state,
+not RPC-response timing (which races the WebSocket broadcast). A coded rejection
+rolls the layer back.
+
+To patch several subscribed queries from one mutation, pass `optimisticUpdate`
+instead — it receives an `OptimisticLocalStore` over the live cache, and each
+`setQuery` registers a constant-value layer on the same engine, so the whole
+batch rebases and settles together (confirmed on the mutation's commit cursor, or
+rolled back atomically on failure). See
+[Offline-first](/docs/concepts/offline-first#the-reconciliation-model) for the
+full reconciliation model.
+
+## Shape subscriptions
+
+`subscribeShape` is the [local-first sync engine](/docs/concepts/local-first)'s
+parallel to `subscribe` — it replicates a **partial view** of a table (a
+[shape](/docs/concepts/local-first#shapes--partial-replication)) over the poke
+diff protocol instead of re-running a query:
+
+```ts
+const unsubscribe = client.subscribeShape({ name: "messagesByChannel", args: { channelId: "general" } }, (rows) => console.log("current shape rows", rows), {
+    onError: (e) => console.error(e),
+});
+```
+
+You send the shape _name_ + validated `args` (never a `where` the client could
+forge); the server seeds the current membership as an insert-poke and streams
+live membership diffs, materializing the rowset into `callback` on each applied
+poke. Unlike `subscribe`, shape subscriptions are **not** deduped by
+`(name, args)` — the server resolves each under the socket's verified identity,
+so every call gets its own view. Pass `{ shardKey }` to route a
+[sharded](/docs/concepts/sharding) shape to its DO.
+
+Most apps don't call this directly — [`@lunora/db`](/docs/packages/db)'s
+`lunoraCollectionOptions({ shape })` wires it into a TanStack DB collection.
 
 ## Auth
 
@@ -112,3 +163,4 @@ const preloaded = await preloadQuery(client, api.messages.list, { channelId: "ge
 - [@lunora/react](/docs/packages/react)
 - [Concepts: real-time](/docs/concepts/realtime)
 - [Offline-first](/docs/concepts/offline-first)
+- [Local-first sync](/docs/concepts/local-first) — `subscribeShape` + shapes

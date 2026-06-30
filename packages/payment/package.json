@@ -1,6 +1,6 @@
 {
     "name": "@lunora/payment",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.7",
     "description": "Provider-agnostic payments for Lunora: Stripe-first adapter, webhook sync, and subscription/payment state machine",
     "keywords": [
         "billing",
@@ -26,7 +26,7 @@
         "directory": "packages/payment"
     },
     "files": [
-        "dist",
+        "./dist",
         "__assets__",
         "README.md",
         "LICENSE.md"
@@ -43,6 +43,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -52,11 +55,14 @@
         "lint:prettier:fix": "prettier --write .",
         "lint:types": "tsc --noEmit",
         "test": "vitest run",
-        "test:coverage": "vitest run --coverage"
+        "test:coverage": "vitest run --coverage",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/server": "workspace:*",
-        "@lunora/values": "workspace:*",
+        "@lunora/server": "1.0.0-alpha.7",
+        "@lunora/values": "1.0.0-alpha.3",
         "dinero.js": "2.0.2"
     },
     "devDependencies": {
@@ -65,6 +71,7 @@
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },

@@ -325,6 +325,97 @@ describe("lunoraClient", () => {
         });
     });
 
+    // --- Custom-mutator watermark ----------------------------------------------
+
+    describe("lunoraClient — callMutator watermark", () => {
+        it("sends the client id + seq and reports applied when the DO runs the push as next", async () => {
+            expect.assertions(4);
+
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ lastMutationId: 1, result: "ok" }));
+
+            const client = new LunoraClient({
+                clientId: "client-A",
+                fetch: fetchMock,
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            const ack = await client.callMutator("messages:send", { text: "hi" }, { clientSeq: 1, shardKey: "room-1" });
+
+            expect(ack).toStrictEqual({ applied: true, result: "ok" });
+            expect(client.confirmedMutationWatermark("room-1")).toBe(1);
+
+            const headers = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
+
+            expect(headers["x-lunora-client-id"]).toBe("client-A");
+            expect(headers["x-lunora-client-seq"]).toBe("1");
+        });
+
+        it("reports applied=false and surfaces the echoed watermark when the DO swallows a stale push as a replay", async () => {
+            expect.assertions(2);
+
+            // The server's replay ack echoes its (higher) stored watermark with a
+            // null result — clientSeq 1 was already applied in a prior session.
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ lastMutationId: 5, result: null }));
+
+            const client = new LunoraClient({
+                clientId: "client-A",
+                fetch: fetchMock,
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            const ack = await client.callMutator("messages:send", { text: "hi" }, { clientSeq: 1, shardKey: "room-1" });
+
+            expect(ack).toStrictEqual({ applied: false, result: null });
+            // The client now knows the real watermark, so the next seq can clear it.
+            expect(client.confirmedMutationWatermark("room-1")).toBe(5);
+        });
+
+        it("omits the seq header when no clientSeq is given so the push rides the idempotency path", async () => {
+            expect.assertions(3);
+
+            // No `lastMutationId` echo — a non-watermarked call the DO ran once.
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: "ok" }));
+
+            const client = new LunoraClient({
+                clientId: "client-A",
+                fetch: fetchMock,
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            // No `clientSeq` — must NOT default to 0 (a seq of 0 is `<=` the initial
+            // watermark, which the DO would swallow as a replay without running it).
+            const ack = await client.callMutator("messages:send", { text: "hi" });
+
+            expect(ack).toStrictEqual({ applied: true, result: "ok" });
+
+            const headers = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
+
+            expect(headers["x-lunora-client-id"]).toBe("client-A");
+            expect(headers["x-lunora-client-seq"]).toBeUndefined();
+        });
+
+        it("tracks the watermark per shard bucket", async () => {
+            expect.assertions(2);
+
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ lastMutationId: 3, result: null }));
+
+            const client = new LunoraClient({
+                fetch: fetchMock,
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            await client.callMutator("messages:send", {}, { clientSeq: 3, shardKey: "room-1" });
+
+            expect(client.confirmedMutationWatermark("room-1")).toBe(3);
+            // A different shard keeps its own watermark (untouched).
+            expect(client.confirmedMutationWatermark("room-2")).toBe(0);
+        });
+    });
+
     // --- Subscriptions ----------------------------------------------------------
 
     describe("lunoraClient — subscriptions", () => {
@@ -365,10 +456,119 @@ describe("lunoraClient", () => {
             expect(last).toEqual({ id: sub.id, type: "unsubscribe" });
         });
 
+        it("forwards a settled frame's watermark to onCheckpoint without firing the data callback", () => {
+            expect.assertions(3);
+
+            const client = new LunoraClient({
+                clientId: "client-A",
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            const received: unknown[] = [];
+            const checkpoints: { checkpoint?: number; mutationId?: number }[] = [];
+
+            client.subscribe(fnRef("messages:list"), {}, (d) => received.push(d), {
+                onCheckpoint: (watermark) => checkpoints.push(watermark),
+            });
+
+            const socket = latestSocket();
+
+            socket.open();
+
+            const sub = firstSub(socket);
+
+            socket.receive({ id: sub.id, type: "ack" });
+            // A write touched the read tables but the result was byte-identical, so
+            // the server sent a `settled` frame instead of a data frame.
+            socket.receive({ cursor: 12, epoch: "e1", id: sub.id, lastMutationId: 5, type: "settled" });
+
+            // No value changed — the data callback must not fire...
+            expect(received).toEqual([]);
+            // ...but the echoed watermark + advanced cursor reach onCheckpoint so a
+            // @lunora/db list overlay can drop.
+            expect(checkpoints).toEqual([{ checkpoint: 12, mutationId: 5 }]);
+
+            // An older client (or one with no settled support) safely ignores an
+            // unknown frame — the default switch arm is a no-op.
+            expect(() => {
+                socket.receive({ id: sub.id, type: "totally-unknown-frame" });
+            }).not.toThrow();
+
+            client.close();
+        });
+
+        it("ignores a settled frame for an unknown subscription id", () => {
+            expect.assertions(1);
+
+            const client = new LunoraClient({
+                clientId: "client-A",
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            client.subscribe(fnRef("messages:list"), {}, () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+
+            expect(() => {
+                socket.receive({ cursor: 1, id: "sub_does_not_exist", type: "settled" });
+            }).not.toThrow();
+
+            client.close();
+        });
+
+        it("fans a settled frame out to every subscriber sharing the same subscription state", () => {
+            // Regression: SubscriptionState is shared across subscribers to the same
+            // (fn, args, shardKey). A second subscriber (e.g. a @lunora/db collection)
+            // that joins AFTER a plain useQuery must still receive `settled` fan-out —
+            // a single onCheckpoint slot would only ever notify the state's creator.
+            expect.assertions(2);
+
+            const client = new LunoraClient({
+                clientId: "client-A",
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            const first: { checkpoint?: number; mutationId?: number }[] = [];
+            const second: { checkpoint?: number; mutationId?: number }[] = [];
+
+            // First subscriber CREATES the shared state...
+            client.subscribe(fnRef("messages:list"), {}, () => undefined, {
+                onCheckpoint: (watermark) => first.push(watermark),
+            });
+            // ...second subscriber JOINS the existing state (same fn + args).
+            client.subscribe(fnRef("messages:list"), {}, () => undefined, {
+                onCheckpoint: (watermark) => second.push(watermark),
+            });
+
+            const socket = latestSocket();
+
+            socket.open();
+
+            const sub = firstSub(socket);
+
+            socket.receive({ id: sub.id, type: "ack" });
+            socket.receive({ cursor: 7, epoch: "e1", id: sub.id, lastMutationId: 3, type: "settled" });
+
+            // BOTH checkpoint callbacks fire, not just the creator's.
+            expect(first).toEqual([{ checkpoint: 7, mutationId: 3 }]);
+            expect(second).toEqual([{ checkpoint: 7, mutationId: 3 }]);
+
+            client.close();
+        });
+
         it("announces every socket with a context-less connect envelope before resubscribing", () => {
             expect.assertions(3);
 
             const client = new LunoraClient({
+                clientId: "client-A",
                 fetch: vi.fn<typeof fetch>(),
                 url: "https://app.example",
                 WebSocket: createMockWebSocket(),
@@ -376,7 +576,8 @@ describe("lunoraClient", () => {
 
             // No connection context registered: the socket must still announce
             // itself so the server's `onConnect` hooks fire symmetrically with
-            // `onDisconnect`. The envelope simply carries no `context`.
+            // `onDisconnect`. The envelope carries the `clientId` (so pokes can
+            // echo this client's `lastMutationId`) but no `context`.
             client.subscribe(fnRef("messages:list"), {}, () => undefined);
 
             const socket = latestSocket();
@@ -385,7 +586,7 @@ describe("lunoraClient", () => {
 
             const connect = JSON.parse(socket.sent[0]!);
 
-            expect(connect).toEqual({ id: "connect", type: "connect" });
+            expect(connect).toEqual({ clientId: "client-A", id: "connect", type: "connect" });
             // The connect frame leads, then the subscribe — order matters so the
             // hook runs with any context in place before subscriptions replay.
             expect(JSON.parse(socket.sent[1]!).type).toBe("subscribe");
@@ -398,6 +599,7 @@ describe("lunoraClient", () => {
             expect.assertions(1);
 
             const client = new LunoraClient({
+                clientId: "client-A",
                 connectionContext: { roomId: "room-1" },
                 fetch: vi.fn<typeof fetch>(),
                 url: "https://app.example",
@@ -410,7 +612,7 @@ describe("lunoraClient", () => {
 
             socket.open();
 
-            expect(JSON.parse(socket.sent[0]!)).toEqual({ context: { roomId: "room-1" }, id: "connect", type: "connect" });
+            expect(JSON.parse(socket.sent[0]!)).toEqual({ clientId: "client-A", context: { roomId: "room-1" }, id: "connect", type: "connect" });
 
             client.close();
         });
@@ -522,6 +724,114 @@ describe("lunoraClient", () => {
             vi.advanceTimersByTime(60_000);
 
             expect(socket.sent).not.toContain("lunora-ping");
+
+            client.close();
+        });
+
+        it("force-closes a stuck-connecting socket after the connect timeout and goes offline", () => {
+            expect.assertions(4);
+
+            vi.useFakeTimers();
+
+            const client = new LunoraClient({
+                connectTimeoutMs: 5000,
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            client.subscribe(fnRef("messages:list"), {}, () => undefined);
+
+            const socket = latestSocket();
+
+            // Handshake hangs: the socket never fires `open`, so it sits connecting.
+            expect(client.connectionStatus()).toBe("connecting");
+
+            // Just before the timeout, nothing has changed.
+            vi.advanceTimersByTime(4999);
+
+            expect(socket.readyState).not.toBe(3);
+
+            // At the timeout, the client force-closes the stuck socket and falls
+            // back to its reconnect path (status `offline`), instead of hanging on
+            // the browser's much longer default.
+            vi.advanceTimersByTime(1);
+
+            expect(socket.readyState).toBe(3);
+            expect(client.connectionStatus()).toBe("offline");
+
+            client.close();
+        });
+
+        it("clears the connect timeout once the socket opens (no spurious close)", () => {
+            expect.assertions(2);
+
+            vi.useFakeTimers();
+
+            const client = new LunoraClient({
+                connectTimeoutMs: 5000,
+                fetch: vi.fn<typeof fetch>(),
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            client.subscribe(fnRef("messages:list"), {}, () => undefined);
+
+            const socket = latestSocket();
+
+            socket.open();
+
+            expect(client.connectionStatus()).toBe("connected");
+
+            // Well past the timeout window: an open socket must not be force-closed.
+            vi.advanceTimersByTime(10_000);
+
+            expect(socket.readyState).toBe(1);
+
+            client.close();
+        });
+
+        it("ignores a late close from a socket the connection already replaced", () => {
+            expect.assertions(4);
+
+            vi.useFakeTimers();
+
+            const client = new LunoraClient({
+                fetch: vi.fn<typeof fetch>(),
+                // Fixed, jitter-free backoff so a single timer advance fires exactly
+                // one reconnect; no connect timeout so `fresh` arms no competing timer.
+                reconnect: { initialDelayMs: 1000, jitter: false },
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            client.subscribe(fnRef("messages:list"), {}, () => undefined);
+
+            const stale = latestSocket();
+
+            stale.open();
+
+            expect(client.connectionStatus()).toBe("connected");
+
+            // The socket drops; the client arms its reconnect and, on the timer,
+            // builds a fresh socket that's now the connection's current one.
+            stale.triggerClose();
+            vi.advanceTimersByTime(1000);
+
+            const fresh = latestSocket();
+
+            expect(fresh).not.toBe(stale);
+
+            // A late, duplicate close from the dead socket must NOT tear down the
+            // newer one (the close handler is guarded by `conn.socket === socket`):
+            // the connection stays `connecting` on `fresh`, then opens normally.
+            stale.triggerClose();
+
+            expect(client.connectionStatus()).toBe("connecting");
+
+            fresh.open();
+
+            expect(client.connectionStatus()).toBe("connected");
 
             client.close();
         });
@@ -1215,12 +1525,14 @@ describe("lunoraClient", () => {
             expect(received).toEqual([0, 9]);
         });
 
-        it("stacked optimistic mutations: older failing first does not clobber newer pending value", async () => {
+        it("stacked optimistic mutations: an older failure rebases the newer pending write onto the base", async () => {
             expect.assertions(2);
 
             // Two outstanding RPCs on the same (fn, args, shard) subscription. The
-            // older one (A) rejects first; its rollback must NOT restore the value
-            // from before B applied, because B's optimistic value is still pending.
+            // older one (A) rejects first; its rollback drops only A's layer and
+            // re-folds the still-pending B onto the authoritative base — so B's
+            // displayed value drops from 2 to 1 (only B's increment on base 0),
+            // rather than leaving a stale 2 that double-counts the rejected A.
             const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
             const fetchMock = vi.fn<typeof fetch>(
                 async () =>
@@ -1250,17 +1562,150 @@ describe("lunoraClient", () => {
 
             expect(received).toEqual([0, 1, 2]);
 
-            // A fails first. Its rollback must leave B's pending value (2) intact.
+            // A fails first → drop A's layer, re-fold B onto base 0 → 1.
             deferreds[0]!.reject(new Error("A failed"));
             await promiseA.catch(() => undefined);
 
-            // Settle B so the test doesn't leak a pending promise.
+            // Settle B (success). The response carries no commitCursor, so B's layer
+            // is dropped silently (no further notify).
             deferreds[1]!.resolve(jsonResponse({ result: { ok: true } }));
             await promiseB;
 
-            // The fixed rollback only restores when its own value is still live;
-            // B's value (2) survived A's failure.
-            expect(received).toEqual([0, 1, 2]);
+            // B was rebased onto the base when A was rejected — its increment now
+            // reflects only itself (1), not the double-counted 2.
+            expect(received).toEqual([0, 1, 2, 1]);
+        });
+
+        it("drops a confirmed optimistic layer once a frame reaches its commit cursor (no double-count)", async () => {
+            expect.assertions(1);
+
+            // The mutation response echoes the CDC cursor the write committed at.
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ commitCursor: 10, result: { ok: true } }));
+            const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+
+            const received: unknown[] = [];
+
+            client.subscribe(fnRef("counter:get"), {}, (d) => received.push(d));
+            const socket = latestSocket();
+
+            socket.open();
+            const subId = firstSub(socket).id as string;
+
+            socket.receive({ cursor: 5, data: 5, id: subId, type: "data" });
+            // Optimistic +1 → 6; response confirms commit at cursor 10 (not yet reached).
+            await client.mutation(fnRef("counter:get"), {}, { optimistic: (c) => (typeof c === "number" ? c + 1 : 1) });
+
+            // The confirming frame lands at cursor 10 carrying the authoritative 6.
+            // The layer (commit cursor 10) drops; the value is already 6, so no
+            // spurious re-notify fires — and crucially it is NOT 7 (which a
+            // still-applied layer would fold on top).
+            socket.receive({ cursor: 10, data: 6, id: subId, type: "data" });
+
+            expect(received).toEqual([5, 6]);
+        });
+
+        it("self-heals the H1 race when the confirming frame beats the RPC response", async () => {
+            expect.assertions(2);
+
+            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
+            const fetchMock = vi.fn<typeof fetch>(
+                async () =>
+                    new Promise<Response>((resolve, reject) => {
+                        deferreds.push({ reject, resolve });
+                    }),
+            );
+            const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+
+            const received: unknown[] = [];
+
+            client.subscribe(fnRef("counter:get"), {}, (d) => received.push(d));
+            const socket = latestSocket();
+
+            socket.open();
+            const subId = firstSub(socket).id as string;
+
+            socket.receive({ cursor: 5, data: 5, id: subId, type: "data" });
+            const pending = client.mutation(fnRef("counter:get"), {}, { optimistic: (c) => (typeof c === "number" ? c + 1 : 1) });
+
+            // The confirming frame (cursor 10, authoritative 6) arrives BEFORE the
+            // RPC response. The layer's commit cursor is unknown, so it's still
+            // folded → a transient 7 (this is the race the reverted version left
+            // permanent).
+            socket.receive({ cursor: 10, data: 6, id: subId, type: "data" });
+
+            expect(received).toEqual([5, 6, 7]);
+
+            // The response lands with commitCursor 10; the layer is now confirmed at
+            // an already-reached cursor → dropped + re-folded → corrects to 6.
+            deferreds[0]!.resolve(jsonResponse({ commitCursor: 10, result: { ok: true } }));
+            await pending;
+
+            // No permanent double-count: it self-heals to the authoritative value.
+            expect(received).toEqual([5, 6, 7, 6]);
+        });
+
+        it("rebases a pending optimistic value onto an unrelated incoming delta (not clobbered)", async () => {
+            expect.assertions(2);
+
+            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
+            const fetchMock = vi.fn<typeof fetch>(
+                async () =>
+                    new Promise<Response>((resolve, reject) => {
+                        deferreds.push({ reject, resolve });
+                    }),
+            );
+            const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+
+            const received: unknown[] = [];
+
+            client.subscribe(fnRef("counter:get"), {}, (d) => received.push(d));
+            const socket = latestSocket();
+
+            socket.open();
+            const subId = firstSub(socket).id as string;
+
+            socket.receive({ cursor: 5, data: 5, id: subId, type: "data" });
+            // Optimistic +1 → 6; the RPC stays in flight (commit cursor unknown).
+            const pending = client.mutation(fnRef("counter:get"), {}, { optimistic: (c) => (typeof c === "number" ? c + 1 : 1) });
+
+            expect(received).toEqual([5, 6]);
+
+            // An UNRELATED server delta moves the base to 10 (e.g. another client).
+            // The still-pending layer is REBASED onto 10 → 11, not clobbered to 10.
+            socket.receive({ cursor: 8, data: 10, id: subId, type: "data" });
+
+            expect(received).toEqual([5, 6, 11]);
+
+            deferreds[0]!.reject(new Error("done"));
+            await pending.catch(() => undefined);
+        });
+
+        it("drops a confirmed optimistic layer on a byte-identical settled frame (no stuck overlay)", async () => {
+            expect.assertions(2);
+
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ commitCursor: 10, result: { ok: true } }));
+            const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+
+            const received: unknown[] = [];
+
+            client.subscribe(fnRef("counter:get"), {}, (d) => received.push(d));
+            const socket = latestSocket();
+
+            socket.open();
+            const subId = firstSub(socket).id as string;
+
+            socket.receive({ cursor: 5, data: 5, id: subId, type: "data" });
+            // Optimistic +1 → 6; commit cursor 10 (not yet reached → layer kept).
+            await client.mutation(fnRef("counter:get"), {}, { optimistic: (c) => (typeof c === "number" ? c + 1 : 1) });
+
+            expect(received).toEqual([5, 6]);
+
+            // The write committed at cursor 10 but the query result is byte-identical,
+            // so the server sends a `settled` frame (no data). The layer is confirmed
+            // at 10 ≤ 10 → dropped → reverts to the authoritative base 5 (no stuck +1).
+            socket.receive({ cursor: 10, id: subId, type: "settled" });
+
+            expect(received).toEqual([5, 6, 5]);
         });
 
         it("optimisticUpdate patches two different subscribed queries and rolls both back on error", async () => {
@@ -1335,6 +1780,53 @@ describe("lunoraClient", () => {
             );
 
             expect(received).toEqual([0, 42]);
+        });
+
+        it("optimisticUpdate rebases onto an unrelated delta instead of being clobbered", async () => {
+            expect.assertions(2);
+
+            // Unification win: the multi-query optimisticUpdate path now rides the
+            // same rebaseable layer engine as per-call `optimistic`, so its value
+            // survives an unrelated server delta on the same query (it used to be
+            // clobbered one-shot).
+            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
+            const fetchMock = vi.fn<typeof fetch>(
+                async () =>
+                    new Promise<Response>((resolve, reject) => {
+                        deferreds.push({ reject, resolve });
+                    }),
+            );
+            const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+
+            const received: unknown[] = [];
+
+            client.subscribe(fnRef("q:list"), {}, (d) => received.push(d));
+            const socket = latestSocket();
+
+            socket.open();
+            const subId = firstSub(socket).id as string;
+
+            socket.receive({ cursor: 5, data: 5, id: subId, type: "data" });
+            // optimisticUpdate sets the query to 42; the RPC stays in flight.
+            const pending = client.mutation(
+                fnRef("m:set"),
+                {},
+                {
+                    optimisticUpdate: (store) => {
+                        store.setQuery(fnRef("q:list"), {}, 42);
+                    },
+                },
+            );
+
+            // An unrelated server delta moves the base to 10. The optimistic 42
+            // survives (rebased), rather than being clobbered to 10.
+            socket.receive({ cursor: 8, data: 10, id: subId, type: "data" });
+
+            expect(received.at(-1)).toBe(42);
+            expect(received).not.toContain(10);
+
+            deferreds[0]!.reject(new Error("done"));
+            await pending.catch(() => undefined);
         });
 
         it("stacked optimisticUpdate mutations compose without clobbering each other", async () => {
@@ -1413,6 +1905,41 @@ describe("lunoraClient", () => {
 
             expect(received).toEqual([0]);
             expect(result).toEqual({ ok: true });
+        });
+
+        it("optimistic update is scoped to the matching (fn, args) pair and does not touch subscriptions with different args", async () => {
+            // This test locks in the keyed-lookup invariant: an optimistic transform
+            // applied to (fn, { room: "a" }) must NOT bleed into the subscription
+            // for (fn, { room: "b" }) even though both watch the same function.
+            expect.assertions(2);
+
+            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { ok: true } }));
+            const client = new LunoraClient({
+                fetch: fetchMock,
+                url: "https://app.example",
+                WebSocket: createMockWebSocket(),
+            });
+
+            const aReceived: unknown[] = [];
+            const bReceived: unknown[] = [];
+
+            client.subscribe(fnRef("c:get"), { room: "a" }, (d) => aReceived.push(d));
+            client.subscribe(fnRef("c:get"), { room: "b" }, (d) => bReceived.push(d));
+            const socket = latestSocket();
+
+            socket.open();
+
+            const aId = firstSub(socket).id as string;
+            const bId = wireFrames(socket)[1].id as string;
+
+            socket.receive({ delta: 10, id: aId, type: "delta" });
+            socket.receive({ delta: 20, id: bId, type: "delta" });
+
+            // Mutation targets { room: "a" } only — subscription B must be unchanged.
+            await client.mutation(fnRef("c:get"), { room: "a" }, { optimistic: (c) => (typeof c === "number" ? c + 1 : 1) });
+
+            expect(aReceived).toEqual([10, 11]);
+            expect(bReceived).toEqual([20]);
         });
     });
 

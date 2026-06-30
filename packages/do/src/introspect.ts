@@ -1,4 +1,6 @@
+import type { AuditEntry } from "./audit-log";
 import type { SqlExec } from "./ctx-db";
+import type { SortDirection } from "./query-args";
 
 /**
  * Reserved `functionPath` prefix for admin introspection RPCs. These travel
@@ -22,6 +24,20 @@ const ADMIN_FUNCTION_PREFIX = "__lunora_admin__:";
  * composes the per-shard results.
  */
 const RELATION_FUNCTION_PREFIX = "__lunora_relation__:";
+
+/**
+ * Reserved `functionPath` prefix for live feature-flag reads. The React client's
+ * `useFlag`/`useFlags` subscribe to `__lunora_flags__:eval` over the same WS
+ * channel as a user query; `ShardDO` intercepts it before user dispatch and
+ * serves it from the codegen-overridden flag-subscription read hook, which
+ * evaluates the flag through the app's OpenFeature provider under the socket's
+ * verified identity. Like the other reserved prefixes it is NOT admin-gated (a
+ * flag read is public, scoped to the subscriber's own targeting context), and
+ * the `__lunora_` namespace is reserved so a real `&lt;file>:&lt;function>` can't
+ * collide. Re-evaluated on every write-flush so values stay live within a
+ * session (provider-side flips with no intervening write surface on reconnect).
+ */
+const FLAGS_FUNCTION_PREFIX = "__lunora_flags__:";
 
 /**
  * Fully-qualified reserved paths the data browser invokes. The
@@ -55,6 +71,8 @@ const ADMIN_FUNCTIONS = {
     // eslint-disable-next-line no-secrets/no-secrets -- reserved admin RPC path constant, not a credential
     getWorkflowInstanceStatus: "__lunora_admin__:getWorkflowInstanceStatus",
     importShard: "__lunora_admin__:importShard",
+    listFlags: "__lunora_admin__:listFlags",
+    listQueues: "__lunora_admin__:listQueues",
     listTables: "__lunora_admin__:listTables",
     listWorkflows: "__lunora_admin__:listWorkflows",
     maskPolicies: "__lunora_admin__:maskPolicies",
@@ -82,31 +100,6 @@ const ADMIN_FUNCTIONS = {
 interface TableInfo {
     name: string;
     rowCount: number;
-}
-
-/**
- * One recorded admin operation served by `__lunora_admin__:getAuditLog`, sourced
- * from the reserved `__lunora_audit__` table (see `audit-log.ts`). Unlike the
- * in-memory `getMetrics`/`getFunctionStats` counters, the audit log is durable —
- * it survives hibernation/restart and is bounded only by a retention cap. `seq`
- * is a monotonic per-shard cursor the studio pages through; `op` is the short
- * op name (`writeRow`, `runMigration`, `importShard`, `applyCdc`); `table`/`id`
- * are present when the op targets one; `detail` carries op-specific context
- * (notably the acting `userId`).
- */
-interface AuditEntry {
-    /** JSON extra context (acting user, op-specific counts, …); absent when none was recorded. */
-    detail?: Record<string, unknown>;
-    /** Primary key of the affected row, when the op targets one. */
-    id?: string;
-    /** Short op identifier, e.g. `writeRow`. */
-    op: string;
-    /** Monotonic per-shard cursor — strictly increasing, never reused. */
-    seq: number;
-    /** Affected table, when the op targets one. */
-    table?: string;
-    /** Epoch-ms the op was recorded. */
-    ts: number;
 }
 
 /** Payload of a `__lunora_admin__:getAuditLog` call: the recorded entries, newest first. */
@@ -408,18 +401,58 @@ interface StorageRulesResult {
  * package's tests and the studio's fails the build if the two key sets diverge.
  */
 interface StudioFeaturesResult {
+    /** `@lunora/flags` / `ctx.flags` is used, or it is a declared dependency. */
+    flags: boolean;
     /** `@lunora/mail` is imported by a `lunora/` source or a declared dependency. */
     mail: boolean;
     /** `@lunora/payment` is used (import or `ctx.payments`) or a declared dependency. */
     payments: boolean;
+    /** `@lunora/queue` / `ctx.queues` is used, the app declares queues, or it is a declared dependency. */
+    queues: boolean;
     /** `@lunora/scheduler` / `ctx.scheduler` is used, the app declares crons, or it is a declared dependency. */
     scheduler: boolean;
     /** `@lunora/storage` / `ctx.storage` is used, the schema declares storage columns/rules, or it is a declared dependency. */
     storage: boolean;
-    /** The schema declares vector indexes, `@lunora/vectors` / `ctx.vectors` is used, or it is a declared dependency. */
+    /** The schema declares vector indexes, `@lunora/bindings/vectors` / `ctx.vectors` is used, or it is a declared dependency. */
     vectors: boolean;
     /** `@lunora/workflow` / `ctx.workflows` is used, the app declares workflows, or it is a declared dependency. */
     workflows: boolean;
+}
+
+/**
+ * One feature flag evaluated under a supplied targeting context, surfaced by
+ * `__lunora_admin__:listFlags` for the studio's read-only Flags page. The `key`
+ * and `type` are statically discovered by `@lunora/codegen` from the app's
+ * `ctx.flags.&lt;type>("key", …)` reads; `value`/`reason`/`variant`/`errorCode`
+ * come from the live OpenFeature evaluation (the codegen subclass overrides the
+ * base `evaluateFlags` hook). `value` is the resolved flag value as JSON.
+ */
+interface FlagEvaluation {
+    /** OpenFeature `errorCode` when the evaluation failed (the value falls back to the default). */
+    errorCode?: string;
+    /** The discovered flag key (the first argument of a `ctx.flags.&lt;type>(...)` read). */
+    key: string;
+    /** OpenFeature `reason` for the resolution (`TARGETING_MATCH`, `DEFAULT`, `ERROR`, …). */
+    reason?: string;
+    /** The flag's value type, derived from which `ctx.flags.&lt;type>` method read it. */
+    type: "boolean" | "number" | "object" | "string";
+    /** The resolved value (JSON), or the type default when unconfigured / on error. */
+    value: unknown;
+    /** OpenFeature `variant` identifier when the provider reports one. */
+    variant?: string;
+}
+
+/**
+ * Payload of a `__lunora_admin__:listFlags` call: every statically-discovered
+ * flag evaluated under the supplied targeting context. `configured` is `false`
+ * when the app wires no `@lunora/flags` provider (the base hook), so the studio
+ * can distinguish "no flags configured" from "configured but zero flags read".
+ */
+interface FlagsResult {
+    /** `true` when an `@lunora/flags` provider is wired (the codegen override ran). */
+    configured: boolean;
+    /** Each discovered flag evaluated under the request's targeting context. */
+    flags: FlagEvaluation[];
 }
 
 /**
@@ -442,6 +475,30 @@ interface WorkflowMetadata {
 /** Payload of a `__lunora_admin__:listWorkflows` call: every declared workflow, sorted by export name. */
 interface WorkflowsResult {
     workflows: WorkflowMetadata[];
+}
+
+/**
+ * One declared Cloudflare Queue, surfaced by `__lunora_admin__:listQueues` for
+ * the studio's Queues page. Statically discovered by `@lunora/codegen` from
+ * `lunora/queues.ts` (the codegen subclass overrides the base hook); queues are
+ * not Durable Objects and carry no runtime state in the shard, so this is pure
+ * declaration metadata. `binding` is the generated `QUEUE_*` producer binding,
+ * `name` the deployed `queues.producers[].queue`, `exportName` the
+ * `lunora/queues.ts` export (`ctx.queues.&lt;exportName>`), `mode` whether the
+ * queue is consumed by a worker (`push`) or polled externally (`pull`), and
+ * `deadLetterQueue` the optional DLQ a push consumer dead-letters to.
+ */
+interface QueueMetadata {
+    binding: string;
+    deadLetterQueue?: string;
+    exportName: string;
+    mode: "pull" | "push";
+    name: string;
+}
+
+/** Payload of a `__lunora_admin__:listQueues` call: every declared queue, sorted by export name. */
+interface QueuesResult {
+    queues: QueueMetadata[];
 }
 
 /* eslint-disable no-secrets/no-secrets -- reserved admin RPC names (`createWorkflowInstance`/`getWorkflowInstanceStatus`) are framework constants, not credentials */
@@ -560,9 +617,6 @@ interface FilterClause {
     operator: FilterOperator;
     value?: unknown;
 }
-
-/** Sort direction for an {@link OrderByClause}. */
-type SortDirection = "asc" | "desc";
 
 /**
  * A server-side sort over one displayed column. `column` resolves the same way a
@@ -1243,6 +1297,7 @@ export {
     ADMIN_FUNCTIONS,
     facetColumn,
     findStorageReferences,
+    FLAGS_FUNCTION_PREFIX,
     listTables,
     MAX_PAGE_SIZE,
     readTablePage,
@@ -1253,7 +1308,6 @@ export {
 export type {
     AdvisoriesResult,
     AdvisoryFinding,
-    AuditEntry,
     AuditLogResult,
     ColumnMeta,
     CreateWorkflowInstanceResult,
@@ -1263,12 +1317,16 @@ export type {
     FacetValue,
     FilterClause,
     FilterOperator,
+    FlagEvaluation,
+    FlagsResult,
     FunctionCallStat,
     FunctionScanAttribution,
     FunctionStatsResult,
     MaskColumnMetadata,
     MaskPoliciesResult,
     OrderByClause,
+    QueueMetadata,
+    QueuesResult,
     ReadTablePageOptions,
     RlsPoliciesResult,
     RlsPolicyMetadata,
@@ -1277,7 +1335,6 @@ export type {
     SettingEntry,
     SettingKind,
     SettingsResult,
-    SortDirection,
     StorageReference,
     StorageReferenceResult,
     StorageRuleMetadata,

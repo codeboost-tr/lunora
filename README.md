@@ -1,16 +1,32 @@
 <div align="center">
 
-<img src="./apps/docs/public/lunora-lockup.svg" alt="Lunora" width="360" />
+<img src="./.github/assets/package-og.svg" alt="Lunora" />
 
-**Type-safe real-time backend on your own Cloudflare account. Vite-first.**
+**Type-safe, real-time backend on your own Cloudflare account. Vite-first.**
 
-[![License: FSL-1.1-Apache-2.0](https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue.svg)](./LICENSE.md)
-[![Status: alpha](https://img.shields.io/badge/status-v1.0.0--alpha.1-blueviolet.svg)](#status)
-[![Node](https://img.shields.io/badge/node-%5E22.14%20%7C%7C%20%3E%3D24.10-brightgreen.svg)](./.nvmrc)
-[![pnpm](https://img.shields.io/badge/pnpm-11.5.3-f69220.svg)](./package.json)
-[![CI](https://github.com/anolilab/lunora/actions/workflows/test.yml/badge.svg?branch=alpha)](https://github.com/anolilab/lunora/actions/workflows/test.yml)
-[![@lunora/cli](https://img.shields.io/npm/v/@lunora/cli?label=%40lunora%2Fcli)](https://www.npmjs.com/package/@lunora/cli)
+[**Documentation**](https://lunora.sh/docs) · [**Website**](https://lunora.sh) · [**Packages**](https://lunora.sh/packages) · [**Quick start**](#quick-start)
 
+<br />
+
+[![typescript-image][typescript-badge]][typescript-url]
+[![FSL-1.1-Apache-2.0 licence][license-badge]][license]
+[![Status][status-badge]][status]
+[![Node][node-badge]][node]
+[![pnpm][pnpm-badge]][pnpm]
+[![CI][ci-badge]][ci]
+[![npm version][npm-version-badge]][npm-version]
+[![PRs Welcome][prs-welcome-badge]][prs-welcome]
+
+</div>
+
+---
+
+<div align="center">
+    <p>
+        <sup>
+            Daniel Bannert's open source work is supported by the community on <a href="https://github.com/sponsors/prisis">GitHub Sponsors</a>
+        </sup>
+    </p>
 </div>
 
 ---
@@ -24,10 +40,14 @@ It is **Vite-first**: the dev loop, codegen, and client bindings plug into a Vit
 ## Quick start
 
 ```bash
-pnpm dlx lunorash init my-app
+pnpm dlx lunorash@alpha init my-app
 cd my-app
 pnpm dev
 ```
+
+> **Alpha:** the npm package is **`lunorash`** (the unscoped `lunora` name is taken on npm); the CLI binary it installs is still **`lunora`**. Install from the `@alpha` dist-tag and expect breaking changes until the first stable release.
+
+> Prefer managed hosting, or just want one email when v1 is stable? **[Join the Lunora Cloud waitlist →](https://lunora.sh/cloud)**
 
 Three visible files in a fresh app:
 
@@ -84,6 +104,19 @@ export default function App() {
 - **Your data, your account.** Everything runs on your Cloudflare resources (Workers, Durable Objects, D1, R2, Queues, KV). No vendor lock-in beyond Cloudflare itself.
 - **Scales past the single-DO ceiling.** Start simple with one Durable Object; opt into `.shardBy(key)` per function when you need tenant-level isolation, or `.global()` for geo-replicated reads, without rewriting your app.
 
+## Lunora Studio
+
+Every app ships with **Lunora Studio** — a local admin UI for your schema, data, functions, logs, and advisors, served automatically by `pnpm dev`. Browse and edit data, run SQL, inspect live connections and function metrics, replay state with Time Travel, and read the security & performance advisories generated from your schema.
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/studio-home-dark.png" />
+    <img src="./.github/assets/studio-home-light.png" alt="Lunora Studio — the local admin UI for your schema, data, functions, and advisors" width="900" />
+  </picture>
+</div>
+
+> Read the [Studio deep dive →](https://lunora.sh/blog/lunora-studio-deep-dive)
+
 ## Lunora vs. the alternatives
 
 |                                                  | **Lunora**             | Convex            | Firebase          | Plain Cloudflare |
@@ -132,25 +165,103 @@ Lunora has fewer batteries-included features than Convex today. The trade you ma
 
 ## Packages
 
-All packages are published under the [`@lunora`](https://www.npmjs.com/org/lunora) npm scope and live under `packages/`.
+All packages are published under the [`@lunora`](https://www.npmjs.com/org/lunora) npm scope (except the unscoped umbrella `lunorash`) and live under `packages/`.
 
-| Package                                      | What it does                                                                       |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [`@lunora/server`](./packages/server/)       | `defineSchema`, `query`, `mutation`, `action` — the typed, chainable function API. |
-| [`@lunora/runtime`](./packages/runtime/)     | Worker entry layer. Parses the RPC envelope, resolves shards, mounts HTTP routes.  |
-| [`@lunora/do`](./packages/do/)               | `ShardDO` + `SessionDO` base classes (SQLite + WebSocket Hibernation API).         |
-| [`@lunora/d1`](./packages/d1/)               | D1 adapter with per-request Sessions API and a sequential migration runner.        |
-| [`@lunora/client`](./packages/client/)       | Framework-agnostic client: reactive queries, offline queue, reconnect.             |
-| [`@lunora/react`](./packages/react/)         | React bindings: `<LunoraProvider>`, `useQuery`, `useMutation`, `useSubscription`.  |
-| [`@lunora/values`](./packages/values/)       | The `v.*` validator builder + `ValidationError`. Pure, dependency-free.            |
-| [`@lunora/codegen`](./packages/codegen/)     | Discovers your `schema.ts` + functions, emits `_generated/api.ts` and friends.     |
-| [`@lunora/vite`](./packages/vite/)           | Vite plugin: codegen, wrangler validation, error overlay, workerd dev integration. |
-| [`@lunora/cli`](./packages/cli/)             | `init`, `dev`, `deploy`, `run`, `reset`, `codegen` — the standalone CLI.           |
-| [`@lunora/config`](./packages/config/)       | Wrangler config validator (compatibility date, required flags, schema info).       |
-| [`@lunora/auth`](./packages/auth/)           | Cookie-session auth: email/password + OAuth (PKCE) scaffolding, D1-backed.         |
-| [`@lunora/mail`](./packages/mail/)           | Transactional email via `@visulima/email` (Resend by default, others swappable).   |
-| [`@lunora/storage`](./packages/storage/)     | R2 file storage adapter with worker-signed URLs.                                   |
-| [`@lunora/scheduler`](./packages/scheduler/) | Delayed and scheduled function invocation (Queues-backed).                         |
+> This table is generated from each package's `package.json` and `project.json`. Run `pnpm run generate:packages-list` to refresh it.
+
+<!-- START_TABLE_PLACEHOLDER -->
+
+### Runtime
+
+| Package                                             | Version                                                                                                                                                                    | Description                                                                                                                |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [`@lunora/d1`](packages/d1/README.md)               | [![npm](https://img.shields.io/npm/v/%40lunora%2Fd1?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fd1)               | D1 adapter for Lunora .global() tables, wrapping the Sessions API for read-your-writes                                     |
+| [`@lunora/do`](packages/do/README.md)               | [![npm](https://img.shields.io/npm/v/%40lunora%2Fdo?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fdo)               | Lunora Durable Objects: ShardDO (SQLite, OCC, hibernated WebSocket subscriptions) and SessionDO                            |
+| [`@lunora/runtime`](packages/runtime/README.md)     | [![npm](https://img.shields.io/npm/v/%40lunora%2Fruntime?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fruntime)     | Lunora Worker runtime: the RPC router, shard resolver, and query coordinator                                               |
+| [`@lunora/server`](packages/server/README.md)       | [![npm](https://img.shields.io/npm/v/%40lunora%2Fserver?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fserver)       | Server primitives for Lunora: defineSchema, defineTable, query, mutation, and action                                       |
+| [`@lunora/sql-store`](packages/sql-store/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fsql-store?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fsql-store) | Internal dialect-parameterized SQL store core for Lunora .global() backends (D1, PlanetScale)                              |
+| [`@lunora/values`](packages/values/README.md)       | [![npm](https://img.shields.io/npm/v/%40lunora%2Fvalues?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fvalues)       | Validators for Lunora: the v.\* validator suite with end-to-end return-type inference                                      |
+| [`lunorash`](packages/lunora/README.md)             | [![npm](https://img.shields.io/npm/v/lunorash?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/lunorash)                           | The Lunora umbrella package: one install for the server authoring API, worker runtime, Durable Objects, and the lunora CLI |
+
+### Client & Framework Adapters
+
+| Package                                       | Version                                                                                                                                                              | Description                                                                                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| [`@lunora/astro`](packages/astro/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Fastro?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fastro)   | Astro integration for Lunora — single-worker composition plus reactive-loader server helpers                            |
+| [`@lunora/client`](packages/client/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fclient?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fclient) | Lunora browser SDK: WebSocket transport, optimistic updates, and an offline mutation queue                              |
+| [`@lunora/db`](packages/db/README.md)         | [![npm](https://img.shields.io/npm/v/%40lunora%2Fdb?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fdb)         | TanStack DB binding: typed, live-synced collections and a durable offline outbox over the Lunora client                 |
+| [`@lunora/nuxt`](packages/nuxt/README.md)     | [![npm](https://img.shields.io/npm/v/%40lunora%2Fnuxt?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fnuxt)     | Nuxt module for Lunora — single-worker composition (mounts /\_lunora/\* into Nitro) plus reactive-loader server helpers |
+| [`@lunora/react`](packages/react/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Freact?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Freact)   | React hooks for Lunora: useQuery, useMutation, useSubscription, and useAuth                                             |
+| [`@lunora/solid`](packages/solid/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Fsolid?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fsolid)   | SolidJS adapter for Lunora — live queries, optimistic mutations, and reactive loaders                                   |
+| [`@lunora/studio`](packages/studio/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fstudio?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fstudio) | The Lunora Studio: a local admin UI for your schema, data, logs, and advisors                                           |
+| [`@lunora/svelte`](packages/svelte/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fsvelte?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fsvelte) | Svelte adapter for Lunora — live stores, optimistic mutations, and reactive loaders                                     |
+| [`@lunora/vue`](packages/vue/README.md)       | [![npm](https://img.shields.io/npm/v/%40lunora%2Fvue?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fvue)       | Vue adapter for Lunora — live composables, optimistic mutations, and reactive loaders                                   |
+
+### CLI
+
+| Package                                 | Version                                                                                                                                                        | Description                                                                  |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [`@lunora/cli`](packages/cli/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fcli?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fcli) | The Lunora CLI: init, dev, deploy, codegen, run, reset, and migrate commands |
+
+### Codegen
+
+| Package                                         | Version                                                                                                                                                                | Description                                                                             |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [`@lunora/codegen`](packages/codegen/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fcodegen?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fcodegen) | Code generator for Lunora: emits \_generated/{api,server,dataModel}.ts from your schema |
+
+### Vite Plugin
+
+| Package                                   | Version                                                                                                                                                          | Description                                                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| [`@lunora/vite`](packages/vite/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fvite?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fvite) | The Lunora Vite plugin: codegen, type sync, wrangler validation, and an error overlay over @cloudflare/vite-plugin |
+
+### Dev Tools
+
+| Package                                         | Version                                                                                                                                                                | Description                                                                                                                 |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [`@lunora/config`](packages/config/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Fconfig?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fconfig)   | Internal shared CLI + Vite config layer for Lunora: wrangler.jsonc validation, binding inference, and .dev.vars scaffolding |
+| [`@lunora/testing`](packages/testing/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Ftesting?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Ftesting) | Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions                                        |
+
+### Advisor
+
+| Package                                         | Version                                                                                                                                                                | Description                                                                                 |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [`@lunora/advisor`](packages/advisor/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fadvisor?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fadvisor) | Schema & query lints (splinter-style advisors) for Lunora, feeding the Studio Advisors view |
+
+### Add-ons
+
+| Package                                               | Version                                                                                                                                                                      | Description                                                                                                                                                     |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`@lunora/ai`](packages/ai/README.md)                 | [![npm](https://img.shields.io/npm/v/%40lunora%2Fai?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fai)                 | Workers AI helper for Lunora: provider-agnostic AI SDK access from functions, Workers AI by default                                                             |
+| [`@lunora/auth`](packages/auth/README.md)             | [![npm](https://img.shields.io/npm/v/%40lunora%2Fauth?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fauth)             | Auth for Lunora — a thin better-auth wrapper: email/password, OAuth, plugins, D1-backed                                                                         |
+| [`@lunora/bindings`](packages/bindings/README.md)     | [![npm](https://img.shields.io/npm/v/%40lunora%2Fbindings?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fbindings)     | Lightweight Cloudflare binding helpers for Lunora — ctx.kv, ctx.images, ctx.analytics (+ Pipelines), ctx.vectors, ctx.r2sql — one install, per-binding subpaths |
+| [`@lunora/browser`](packages/browser/README.md)       | [![npm](https://img.shields.io/npm/v/%40lunora%2Fbrowser?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fbrowser)       | Cloudflare Browser Rendering for Lunora: ctx.browser screenshots, PDF, and scraping in actions                                                                  |
+| [`@lunora/container`](packages/container/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Fcontainer?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fcontainer)   | Cloudflare Containers for Lunora: defineContainer, generated Container DO classes, and the ctx.containers action surface                                        |
+| [`@lunora/dispatch`](packages/dispatch/README.md)     | [![npm](https://img.shields.io/npm/v/%40lunora%2Fdispatch?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fdispatch)     | Shared dispatch runner for Lunora: call a Lunora function from a server-initiated context (workflow/queue/scheduled job) via /\_lunora/scheduler/dispatch       |
+| [`@lunora/flags`](packages/flags/README.md)           | [![npm](https://img.shields.io/npm/v/%40lunora%2Fflags?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fflags)           | OpenFeature-based feature flags for Lunora — ctx.flags, useFlag, and a first-class Cloudflare Flagship provider with any OpenFeature provider pluggable         |
+| [`@lunora/hyperdrive`](packages/hyperdrive/README.md) | [![npm](https://img.shields.io/npm/v/%40lunora%2Fhyperdrive?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fhyperdrive) | Bring-your-own Postgres/MySQL for Lunora via Cloudflare Hyperdrive: a driver-agnostic, action-only ctx.sql                                                      |
+| [`@lunora/mail`](packages/mail/README.md)             | [![npm](https://img.shields.io/npm/v/%40lunora%2Fmail?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fmail)             | Email for Lunora: Resend adapter, TSX templates, and queue-backed sends                                                                                         |
+| [`@lunora/mcp`](packages/mcp/README.md)               | [![npm](https://img.shields.io/npm/v/%40lunora%2Fmcp?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fmcp)               | Model Context Protocol server exposing a Lunora deployment to AI agents                                                                                         |
+| [`@lunora/payment`](packages/payment/README.md)       | [![npm](https://img.shields.io/npm/v/%40lunora%2Fpayment?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fpayment)       | Provider-agnostic payments for Lunora: Stripe-first adapter, webhook sync, and subscription/payment state machine                                               |
+| [`@lunora/queue`](packages/queue/README.md)           | [![npm](https://img.shields.io/npm/v/%40lunora%2Fqueue?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fqueue)           | Cloudflare Queues for Lunora: defineQueue producers + consumers, the ctx.queues surface, and the generated queue() worker handler                               |
+| [`@lunora/ratelimit`](packages/ratelimit/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Fratelimit?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fratelimit)   | Rate limiting: token-bucket / fixed-window / sliding-window algorithms, deny list, sharding, pluggable stores, and procedure middleware                         |
+| [`@lunora/scheduler`](packages/scheduler/README.md)   | [![npm](https://img.shields.io/npm/v/%40lunora%2Fscheduler?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fscheduler)   | Scheduling for Lunora: runAfter / runAt and Cron Triggers via SchedulerDO                                                                                       |
+| [`@lunora/seed`](packages/seed/README.md)             | [![npm](https://img.shields.io/npm/v/%40lunora%2Fseed?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fseed)             | Schema-driven, deterministic database seeding for Lunora: realistic fake data from defineSchema                                                                 |
+| [`@lunora/storage`](packages/storage/README.md)       | [![npm](https://img.shields.io/npm/v/%40lunora%2Fstorage?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fstorage)       | R2-backed storage for Lunora: typed buckets and signed URLs                                                                                                     |
+| [`@lunora/workflow`](packages/workflow/README.md)     | [![npm](https://img.shields.io/npm/v/%40lunora%2Fworkflow?style=flat-square&labelColor=292a44&color=663399&label=v)](https://www.npmjs.com/package/%40lunora%2Fworkflow)     | Durable workflows for Lunora: defineWorkflow over Cloudflare Workflows, generated WorkflowEntrypoint classes, and the ctx.workflows surface                     |
+
+<!-- END_TABLE_PLACEHOLDER -->
+
+## Documentation
+
+Full documentation lives at **[lunora.sh/docs](https://lunora.sh/docs)** — guides, core concepts, framework adapters, and per-package reference:
+
+- [Getting started](https://lunora.sh/docs/getting-started) — scaffold an app and run the dev loop in under a minute
+- [Queries, mutations & actions](https://lunora.sh/docs/concepts/queries-mutations) — the core authoring model
+- [Real-time](https://lunora.sh/docs/concepts/realtime) · [Sharding](https://lunora.sh/docs/concepts/sharding) · [RLS](https://lunora.sh/docs/concepts/rls) — the concepts that make it scale
+- [Architecture](https://lunora.sh/docs/architecture) — how the Worker, Durable Objects, and storage fit together
+- [Deployment](https://lunora.sh/docs/deployment) — ship to your own Cloudflare account
+- [Packages](https://lunora.sh/packages) — every `@lunora/*` adapter and add-on
 
 ## Status
 
@@ -167,3 +278,22 @@ For security reports, see [`SECURITY.md`](./SECURITY.md). For community guidelin
 ## License
 
 [FSL-1.1-Apache-2.0](./LICENSE.md) © 2026 anolilab and contributors. Source-available; each release converts to Apache-2.0 two years after it ships.
+
+<!-- badges -->
+
+[typescript-badge]: https://img.shields.io/badge/Typescript-294E80.svg?style=for-the-badge&logo=typescript
+[typescript-url]: https://www.typescriptlang.org/
+[license-badge]: https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue.svg?style=for-the-badge
+[license]: ./LICENSE.md
+[status-badge]: https://img.shields.io/badge/status-alpha-blueviolet.svg?style=for-the-badge
+[status]: #status
+[node-badge]: https://img.shields.io/badge/node-%5E22.15%20%7C%7C%20%3E%3D24.11-brightgreen.svg?style=for-the-badge
+[node]: ./package.json
+[pnpm-badge]: https://img.shields.io/badge/pnpm-11.5.3-f69220.svg?style=for-the-badge
+[pnpm]: ./package.json
+[ci-badge]: https://img.shields.io/github/actions/workflow/status/anolilab/lunora/test.yml?branch=alpha&style=for-the-badge&label=CI
+[ci]: https://github.com/anolilab/lunora/actions/workflows/test.yml
+[npm-version-badge]: https://img.shields.io/npm/v/lunorash/alpha?label=lunorash%40alpha&color=cb3837&style=for-the-badge
+[npm-version]: https://www.npmjs.com/package/lunorash
+[prs-welcome-badge]: https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=for-the-badge
+[prs-welcome]: https://github.com/anolilab/lunora/blob/alpha/.github/CONTRIBUTING.md

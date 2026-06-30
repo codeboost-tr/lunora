@@ -67,7 +67,9 @@ export default defineConfig(async ({ mode }) => {
             target: "esnext",
         },
         optimizeDeps: {
-            exclude: ["scripts/*", "@fumadocs/mdx-remote", "@fumadocs/mdx-remote/client"],
+            // @resvg/resvg-wasm (server-side OG route) ships a .wasm asset; keep it out of
+            // the dep optimizer so it doesn't try to pre-bundle it.
+            exclude: ["scripts/*", "@fumadocs/mdx-remote", "@fumadocs/mdx-remote/client", "@resvg/resvg-wasm"],
         },
         plugins: [
             ...plugins,
@@ -111,6 +113,22 @@ export default defineConfig(async ({ mode }) => {
                 prerender: {
                     crawlLinks: true,
                     enabled: true,
+                    // Retry transient prerender failures instead of crashing the
+                    // build. Netlify's concurrent crawler intermittently hits a
+                    // "fetch failed" (ETIMEDOUT ::1 → ECONNREFUSED 127.0.0.1) when
+                    // a self-request races the local prerender server; without a
+                    // retry that surfaces as an uncaught rejection and fails the
+                    // whole build.
+                    retryCount: 3,
+                    retryDelay: 1000,
+                },
+                // Native sitemap: generated at build from the prerendered/crawled pages
+                // (prerender.crawlLinks above discovers every linked route). Replaces the
+                // hand-maintained sitemap route so new pages are picked up automatically.
+                sitemap: {
+                    enabled: true,
+                    host: "https://lunora.sh",
+                    outputPath: "sitemap.xml",
                 },
             }),
             ...(mode !== "development" ? [netlify()] : []),
@@ -127,8 +145,11 @@ export default defineConfig(async ({ mode }) => {
             },
         },
         ssr: {
+            // resvg-wasm: load from node_modules at runtime, don't bundle (avoids the
+            // bundler resolving its .wasm asset at build time).
+            external: ["@resvg/resvg-wasm"],
             optimizeDeps: {
-                exclude: ["fumadocs-ui", "fumadocs-core", "@fumadocs/mdx-remote"],
+                exclude: ["fumadocs-ui", "fumadocs-core", "@fumadocs/mdx-remote", "@resvg/resvg-wasm"],
                 include: ["react", "react-dom"],
             },
         },

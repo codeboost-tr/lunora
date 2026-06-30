@@ -1,0 +1,11 @@
+node_modules
+build
+dist
+.react-router
+.wrangler
+.env
+.env.*
+!.env.example
+.lunora/
+.lunora-cache
+lunora/_generated

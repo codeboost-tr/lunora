@@ -1,6 +1,6 @@
 {
     "name": "@lunora/solid",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.11",
     "description": "SolidJS adapter for Lunora — live queries, optimistic mutations, and reactive loaders",
     "keywords": [
         "cloudflare",
@@ -25,7 +25,7 @@
         "directory": "packages/solid"
     },
     "files": [
-        "dist",
+        "./dist",
         "README.md",
         "LICENSE.md",
         "__assets__"
@@ -46,6 +46,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -55,11 +58,14 @@
         "lint:prettier:fix": "prettier --write .",
         "lint:types": "tsc --noEmit",
         "test": "vitest run",
-        "test:coverage": "vitest run --coverage"
+        "test:coverage": "vitest run --coverage",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "workspace:*",
-        "@lunora/ratelimit": "workspace:*"
+        "@lunora/client": "1.0.0-alpha.9",
+        "@lunora/ratelimit": "1.0.0-alpha.3"
     },
     "devDependencies": {
         "@babel/core": "catalog:build",
@@ -70,6 +76,7 @@
         "@vitest/coverage-v8": "catalog:test",
         "babel-preset-solid": "catalog:build",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "jsdom": "catalog:frontend",
         "solid-js": "catalog:frontend",
         "typescript": "catalog:tsc",

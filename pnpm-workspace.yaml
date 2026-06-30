@@ -2,7 +2,6 @@ packages:
   - "apps/*"
   - "packages/*"
   - "examples/*"
-  - "marketing/*"
   - "tests/*"
   - "!*/__test__/**"
   - "!*/__tests__/**"
@@ -17,15 +16,59 @@ blockExoticSubdeps: true
 # react-reconciler pin react@19.2.6 while everything else uses 19.2.7; the two
 # copies crash vis's TUI renderer ("Invalid hook call" / useContext on null).
 overrides:
+  # Internal packages → local workspace source. Lives in root overrides (NOT each
+  # package's dependencies) so semantic-release-pnpm's per-package range rewrite
+  # never clobbers it; published tarballs are unaffected (overrides are install-time).
+  "@lunora/advisor": "workspace:*"
+  "@lunora/ai": "workspace:*"
+  "@lunora/astro": "workspace:*"
+  "@lunora/auth": "workspace:*"
+  "@lunora/bindings": "workspace:*"
+  "@lunora/browser": "workspace:*"
+  "@lunora/cli": "workspace:*"
+  "@lunora/client": "workspace:*"
+  "@lunora/cloudflare-access": "workspace:*"
+  "@lunora/codegen": "workspace:*"
+  "@lunora/config": "workspace:*"
+  "@lunora/container": "workspace:*"
+  "@lunora/d1": "workspace:*"
+  "@lunora/db": "workspace:*"
+  "@lunora/dispatch": "workspace:*"
+  "@lunora/do": "workspace:*"
+  "@lunora/flags": "workspace:*"
+  "@lunora/hyperdrive": "workspace:*"
+  "@lunora/mail": "workspace:*"
+  "@lunora/mcp": "workspace:*"
+  "@lunora/nuxt": "workspace:*"
+  "@lunora/payment": "workspace:*"
+  "@lunora/queue": "workspace:*"
+  "@lunora/ratelimit": "workspace:*"
+  "@lunora/react": "workspace:*"
+  "@lunora/runtime": "workspace:*"
+  "@lunora/scheduler": "workspace:*"
+  "@lunora/seed": "workspace:*"
+  "@lunora/server": "workspace:*"
+  "@lunora/solid": "workspace:*"
+  "@lunora/sql-store": "workspace:*"
+  "@lunora/storage": "workspace:*"
+  "@lunora/studio": "workspace:*"
+  "@lunora/svelte": "workspace:*"
+  "@lunora/testing": "workspace:*"
+  "@lunora/values": "workspace:*"
+  "@lunora/vite": "workspace:*"
+  "@lunora/vue": "workspace:*"
+  "@lunora/workflow": "workspace:*"
+  "lunorash": "workspace:*"
   '@opentelemetry/core@<2.8.0': ^2.8.0
   astro@<6.4.6: ^6.4.6
   dompurify@<=3.4.10: ^3.4.11
   esbuild@>=0.27.3 <0.28.1: ^0.28.1
-  # Scope to the 4.x line only: a bare `js-yaml@<=4.1.1` also matches the
-  # js-yaml@3.x that gray-matter depends on and force-upgrades it to 4.x,
-  # which removed `yaml.safeLoad` (gray-matter calls it) and breaks the docs
-  # blog frontmatter parsing at build/prerender time.
-  js-yaml@>=4.0.0 <=4.1.1: ^4.1.2
+  # Force the whole tree onto js-yaml 4 (3.x is unmaintained / flagged by audits).
+  # The only 3.x consumer is gray-matter@4.0.3, which calls the removed
+  # safeLoad/safeDump — we pnpm-patch it to load/dump (safe by default in v4) so
+  # it works on 4.x. See patches/gray-matter@4.0.3.patch. `<=4.1.1` also folds
+  # the 4.0.0–4.1.1 security bump into this single rule.
+  js-yaml@<=4.1.1: ^4.1.2
   lodash@<=4.17.23: ^4.17.24
   lodash@>=4.0.0 <=4.17.22: ^4.17.23
   lodash@>=4.0.0 <=4.17.23: ^4.17.24
@@ -35,6 +78,11 @@ overrides:
   tmp@<0.2.6: ^0.2.6
   tmp@<=0.2.3: ^0.2.4
   undici@<6.27.0: ^6.27.0
+  # dockerode pulls uuid@10, flagged by GHSA-w5hq-g745-h8pq (missing buffer
+  # bounds check in v3/v5/v6 when `buf` is passed). dockerode only calls
+  # `uuid.v4()`, so it's not exploitable here, but bump the whole tree to the
+  # patched line to clear the advisory; v11 keeps the named `v4` export.
+  uuid@<11.1.0: ^11.1.0
 
 catalogs:
   ai:
@@ -49,60 +97,61 @@ catalogs:
     # `minimumReleaseAgeExclude` below. A caret would let pnpm drift to a newer
     # patch that is NOT excluded and would then be gated. To bump: update the
     # version here AND its matching exclude entry together.
-    ai: 6.0.208
-    workers-ai-provider: 3.2.0
-    "@ai-sdk/anthropic": 3.0.85
-    "@ai-sdk/openai": 3.0.73
+    ai: 7.0.4
+    workers-ai-provider: 3.2.1
+    "@ai-sdk/anthropic": 4.0.1
+    "@ai-sdk/openai": 4.0.2
   build:
     "@babel/core": ^8.0.1
     "@babel/preset-react": ^8.0.1
-    "@visulima/packem": 2.0.0-alpha.90
+    "@visulima/packem": 2.0.0-alpha.93
     "babel-plugin-react-compiler": 1.0.0
     "babel-preset-solid": ^1.9.12
     esbuild: ^0.28.1
     "rollup-plugin-svelte": ^7.2.3
     "unplugin-vue": ^7.2.0
   dev:
-    "@anolilab/semantic-release-pnpm": ^8.1.15
-    "@anolilab/semantic-release-preset": ^13.4.16
+    "@anolilab/semantic-release-pnpm": ^8.1.16
+    "@anolilab/semantic-release-preset": ^13.4.17
     "@semantic-release/exec": ^7.1.0
     "@total-typescript/ts-reset": ^0.6.1
     "@tsconfig/node24": ^24.0.4
-    conventional-changelog-conventionalcommits: 9.3.1
+    conventional-changelog-conventionalcommits: 10.2.0
     cross-env: ^10.1.0
   lint:
-    "@anolilab/eslint-config": 27.0.10
+    "@anolilab/eslint-config": 28.0.0
     "@anolilab/prettier-config": 10.0.1
-    "@eslint-react/eslint-plugin": 5.9.0
+    "@eslint-react/eslint-plugin": 5.9.5
     "@ospm/eslint-plugin-react-unhookify": ^1.0.2
-    eslint: 10.5.0
+    eslint: 10.6.0
     eslint-plugin-jsx-a11y: ^6.10.2
     eslint-plugin-react: ^7.37.5
     eslint-plugin-react-compiler: ^19.1.0-rc.2
     eslint-plugin-react-hooks: 7.1.1
     eslint-plugin-react-perf: ^3.3.3
     eslint-plugin-react-refresh: 0.5.3
-    "@tanstack/eslint-plugin-query": 5.101.0
+    "@tanstack/eslint-plugin-query": 5.101.2
     eslint-plugin-react-you-might-not-need-an-effect: 1.0.1
     eslint-plugin-testing-library: 7.16.2
     eslint-plugin-validate-jsx-nesting: ^0.1.1
+    fallow: 2.102.0
     husky: ^9.1.7
-    prettier: 3.8.4
+    prettier: 3.9.1
     prettier-plugin-svelte: 4.1.1
   node:
     fast-glob: ^3.3.3
     rimraf: 6.1.3
   prod:
     "@anolilab/commitlint-config": 10.0.1
-    "@anolilab/multi-semantic-release": ^4.4.4
-    "@anolilab/textlint-config": 13.0.2
-    "@commitlint/cli": ^21.0.2
-    "@commitlint/config-conventional": ^21.0.2
+    "@anolilab/multi-semantic-release": ^4.4.5
+    "@anolilab/textlint-config": 13.0.3
+    "@commitlint/cli": ^21.1.0
+    "@commitlint/config-conventional": ^21.1.0
     cz-conventional-changelog: ^3.3.0
-    "@visulima/vis": 1.0.0-alpha.41
+    "@visulima/vis": 1.0.0-alpha.43
     "@visulima/tabular": 4.0.0-alpha.14
   test:
-    "@codspeed/vitest-plugin": 5.6.0
+    "@codspeed/vitest-plugin": 5.7.1
     "@vitest/coverage-v8": 4.1.9
     "@vitest/ui": 4.1.9
     fake-indexeddb: 6.2.5
@@ -111,20 +160,30 @@ catalogs:
     typescript: 6.0.3
   types:
     "@standard-schema/spec": 1.1.0
-    "@types/node": 25.9.3
+    "@types/dockerode": ^4.0.1
+    "@types/node": 26.0.1
   cloudflare:
     "@cloudflare/containers": ^0.3.7
     # Exact-pinned (no caret): the Browser Rendering surface (`@lunora/browser`) tracks a
     # verified-good Playwright-on-Workers release; bumps are vetted against a live worker.
     "@cloudflare/playwright": 1.3.0
-    "@cloudflare/vitest-pool-workers": ^0.16.17
-    "@cloudflare/workers-types": ^4.20260617.1
-    miniflare: ^4.20260617.0
-    wrangler: ^4.102.0
+    "@cloudflare/vitest-pool-workers": ^0.16.20
+    "@cloudflare/workers-types": ^4.20260628.1
+    miniflare: ^4.20260625.0
+    wrangler: ^4.105.0
   e2e:
-    "@playwright/test": ^1.61.0
-    playwright: ^1.61.0
+    "@playwright/test": ^1.61.1
+    playwright: ^1.61.1
+  flags:
+    # Feature flags (@lunora/flags). OpenFeature is the base abstraction; the
+    # Cloudflare Flagship provider is the first-class default. server-sdk is the
+    # only required peer for the core; flagship + web-sdk gate the optional
+    # provider/browser subpaths.
+    "@cloudflare/flagship": ^0.4.2
+    "@openfeature/server-sdk": ^1.20.2
+    "@openfeature/web-sdk": ^1.7.3
   tooling:
+    dockerode: ^5.0.1
     ts-morph: ^28.0.0
   vite:
     # Exact-pinned (no caret). 1.40.0 regressed the dev runner — `getWorkerEntryExportTypes`
@@ -137,15 +196,15 @@ catalogs:
     # locally, run a `pnpm --filter "@lunora/vite" dev` smoke against a template, confirm the
     # dev runner boots without the getWorkerEntryExportTypes crash AND that its transitive
     # wrangler/miniflare/workerd are past the release-age window, then update this pin.
-    "@cloudflare/vite-plugin": 1.42.0
+    "@cloudflare/vite-plugin": 1.42.3
     "@tailwindcss/cli": ^4.3.1
     "@tailwindcss/vite": ^4.3.1
-    "@visulima/vite-overlay": 2.0.0-alpha.34
+    "@visulima/vite-overlay": 2.0.0-alpha.35
     es-module-lexer: ^2.1.0
     jsonc-parser: ^3.3.1
     tailwindcss: ^4.3.1
     tw-animate-css: ^1.4.0
-    vite: ^8.0.16
+    vite: ^8.1.0
   data:
     "@faker-js/faker": ^10.5.0
   i18n:
@@ -154,61 +213,51 @@ catalogs:
   ui:
     "@base-ui/react": 1.6.0
     "@fontsource-variable/geist": ^5.2.9
-    "@hugeicons/core-free-icons": ^4.2.1
-    "@hugeicons/react": ^1.1.7
+    "@hugeicons/core-free-icons": ^4.2.2
+    "@hugeicons/react": ^1.1.9
     class-variance-authority: ^0.7.1
     clsx: ^2.1.1
-    shadcn: ^4.11.0
+    shadcn: ^4.12.0
     tailwind-merge: ^3.6.0
   frontend:
     html-to-image: ^1.11.13
-    motion: ^12.40.0
-    recharts: ^3.8.1
+    motion: ^12.42.0
+    recharts: ^3.9.0
     "@solidjs/testing-library": ^0.8.10
-    "@tanstack/db": ^0.6.8
-    "@tanstack/offline-transactions": ^1.0.33
-    "@tanstack/react-db": ^0.1.86
-    "@tanstack/react-query": ^5.101.0
+    "@tanstack/db": ^0.6.12
+    "@tanstack/offline-transactions": ^1.0.37
+    "@tanstack/react-db": ^0.1.90
+    "@tanstack/react-query": ^5.101.2
     "@tanstack/react-router": ^1.170.16
     "@tanstack/react-table": ^8.21.3
-    "@tanstack/react-virtual": ^3.14.3
+    "@tanstack/react-virtual": ^3.14.4
     "@testing-library/dom": ^10.4.1
     "@testing-library/jest-dom": ^6.9.1
     "@testing-library/react": ^16.3.2
     "@types/react": ^19.2.17
     "@types/react-dom": ^19.2.3
-    "@xyflow/react": ^12.11.0
+    "@xyflow/react": ^12.11.1
     jsdom: ^29.1.1
     react: ^19.2.7
     react-dom: ^19.2.7
     solid-js: ^1.9.13
-    svelte: ^5.56.3
+    svelte: ^5.56.4
     vite-plugin-solid: ^2.11.12
-    vue: ^3.5.38
-  # Remotion video stack (marketing/videos and any future video packages). Keep
-  # every @remotion/* entry on the same version so `remotion upgrade` is a
-  # single-catalog bump.
-  video:
-    "@remotion/cli": 4.0.481
-    "@remotion/google-fonts": 4.0.481
-    "@remotion/media": 4.0.481
-    "@remotion/tailwind-v4": 4.0.481
-    remotion: 4.0.481
-    culori: 4.0.2
+    vue: ^3.5.39
   mail:
-    "@visulima/email": 1.0.0-alpha.37
+    "@visulima/email": 1.0.0-alpha.41
     "@react-email/render": 2.0.9
-    "postal-mime": 2.7.4
+    "postal-mime": 2.7.5
   mcp:
     "@modelcontextprotocol/sdk": ^1.29.0
   # Docs site (apps/docs) — TanStack Start + Vite + fumadocs marketing/docs app.
   # Isolated catalog so the heavy web stack (three.js, fumadocs 17, radix, …)
   # never perturbs the framework packages' version pins.
   web:
-    "@anolilab/eslint-config": 27.0.10
+    "@anolilab/eslint-config": 28.0.0
     "@anolilab/prettier-config": 10.0.1
     "@babel/core": 8.0.1
-    "@eslint-react/eslint-plugin": 5.9.0
+    "@eslint-react/eslint-plugin": 5.9.5
     "@eslint/css": 1.3.0
     "@fuma-comment/react": 1.4.2
     "@fumadocs/mdx-remote": 1.4.10
@@ -225,18 +274,18 @@ catalogs:
     "@tanstack/react-router": 1.170.16
     "@tanstack/react-router-devtools": 1.167.0
     "@tanstack/react-start": 1.168.26
-    "@tanstack/react-virtual": 3.14.3
+    "@tanstack/react-virtual": 3.14.4
     "@testing-library/jest-dom": 6.9.1
     "@testing-library/react": 16.3.2
     "@types/babel__core": ^7.20.5
     "@types/mdx": ^2.0.14
-    "@types/node": 25.9.3
+    "@types/node": 26.0.1
     "@types/react": 19.2.17
     "@types/react-dom": 19.2.3
-    "@types/three": 0.184.1
+    "@types/three": 0.185.0
     "@unpic/react": 1.0.2
     "@vidstack/react": 1.12.13
-    "@vitejs/plugin-react": 6.0.2
+    "@vitejs/plugin-react": 6.0.3
     "@vitest/ui": 4.1.9
     babel-plugin-react-compiler: 1.0.0
     class-variance-authority: 0.7.1
@@ -244,7 +293,7 @@ catalogs:
     cmdk: ^1.1.1
     date-fns: ^4.4.0
     embla-carousel-react: 8.6.0
-    eslint: 10.5.0
+    eslint: 10.6.0
     eslint-plugin-jsx-a11y: ^6.10.2
     eslint-plugin-react: ^7.37.5
     eslint-plugin-react-compiler: 19.1.0-rc.2
@@ -256,19 +305,19 @@ catalogs:
     eslint-plugin-validate-jsx-nesting: ^0.1.1
     eslint-plugin-zod: 4.7.0
     fast-glob: ^3.3.3
-    fumadocs-core: 16.10.4
-    fumadocs-mdx: 15.0.12
-    fumadocs-twoslash: 3.2.0
-    fumadocs-ui: 16.10.4
+    fumadocs-core: 16.10.6
+    fumadocs-mdx: 15.0.13
+    fumadocs-twoslash: 3.2.1
+    fumadocs-ui: 16.10.6
     gray-matter: ^4.0.3
     happy-dom: 20.10.6
     lucide-react: 1.21.0
     lucide-static: 1.21.0
     media-icons: 1.1.5
-    motion: 12.40.0
+    motion: 12.42.0
     next-themes: ^0.4.6
-    posthog-js: 1.390.2
-    prettier: 3.8.4
+    posthog-js: 1.395.0
+    prettier: 3.9.1
     radix-ui: ^1.6.0
     react: 19.2.7
     react-dom: 19.2.7
@@ -278,27 +327,28 @@ catalogs:
     rimraf: 6.1.3
     secretlint: 13.0.2
     semantic-release: 25.0.5
-    shiki: ^4.2.0
+    shiki: ^4.3.0
     tailwind-csstree: 0.3.3
     tailwind-merge: 3.6.0
     tailwindcss: 4.3.1
     tailwindcss-animate: 1.0.7
-    three: 0.184.0
+    three: 0.185.0
     typescript: 6.0.3
     unplugin-fonts: 2.0.0
     use-count-up: 3.0.1
-    vite: 8.0.16
+    vite: 8.1.0
     vite-imagetools: 10.0.1
     vite-plugin-svgr: 5.2.0
     vitest: 4.1.9
     zod: 4.4.3
   auth:
-    "@better-auth/passkey": ^1.6.19
-    "better-auth": ^1.6.19
+    "@better-auth/passkey": ^1.6.22
+    "better-auth": ^1.6.22
+    jose: ^6.1.0
   drizzle:
     drizzle-orm: ^0.45.2
   http:
-    hono: ^4.12.26
+    hono: ^4.12.27
   redact:
     "@visulima/redact": 3.0.0-alpha.14
 
@@ -352,7 +402,7 @@ peerDependencyRules:
     "rollup": ">=4.60.1"
     "@csstools/postcss-slow-plugins": ">=2"
     "@bomb.sh/tab": ">=0.0.15"
-    "@visulima/pail": "4.0.0-alpha.21"
+    "@visulima/pail": "4.0.0-alpha.22"
 
 # pnpm v11 refuses to install when transitive deps want to run post-install
 # scripts unless the workspace explicitly approves them. Re-run
@@ -360,11 +410,14 @@ peerDependencyRules:
 allowBuilds:
   '@parcel/watcher': true
   core-js: false
+  cpu-features: false
   esbuild: true
   msgpackr-extract: true
   msw: false
+  protobufjs: false
   rs-module-lexer: true
   sharp: true
+  ssh2: false
   unrs-resolver: true
   vue-demi: false
   workerd: true
@@ -392,6 +445,7 @@ minimumReleaseAgeExclude:
   - '@better-auth/prisma-adapter@1.6.16'
   - '@better-auth/telemetry@1.6.16'
   - '@better-fetch/fetch@1.2.2'
+  - '@cloudflare/flagship@0.4.2'
   - '@cloudflare/vite-plugin@1.40.1'
   - '@cloudflare/vitest-pool-workers@0.16.12'
   - '@cloudflare/workers-types@4.20260616.1'
@@ -406,6 +460,12 @@ minimumReleaseAgeExclude:
   - '@lingui/conf@6.3.0'
   - '@lingui/core@6.3.0'
   - '@lingui/message-utils@6.3.0'
+  # Lunora's own packages — always excluded (a permanent name glob, unlike the
+  # version-pinned third-party entries here which age out). The release job's
+  # post-publish `pnpm install --lockfile-only` re-resolves versions published
+  # seconds earlier; without this it fails ERR_PNPM_NO_MATURE_MATCHING_VERSION.
+  - '@lunora/*'
+  - 'lunorash'
   - '@next/env@16.2.9'
   - '@next/swc-darwin-arm64@16.2.9'
   - '@next/swc-darwin-x64@16.2.9'
@@ -446,16 +506,16 @@ minimumReleaseAgeExclude:
   - postcss@8.5.10
   - tmp@0.2.6
   - lodash@4.17.23
-  - '@visulima/vis-binding-darwin-arm64@1.0.0-alpha.41'
-  - '@visulima/vis-binding-darwin-x64@1.0.0-alpha.41'
-  - '@visulima/vis-binding-linux-arm64-gnu@1.0.0-alpha.41'
-  - '@visulima/vis-binding-linux-arm64-musl@1.0.0-alpha.41'
-  - '@visulima/vis-binding-linux-x64-gnu@1.0.0-alpha.41'
-  - '@visulima/vis-binding-linux-x64-musl@1.0.0-alpha.41'
-  - '@visulima/vis-binding-win32-arm64-msvc@1.0.0-alpha.41'
-  - '@visulima/vis-binding-win32-x64-msvc@1.0.0-alpha.41'
-  - '@visulima/vis@1.0.0-alpha.41'
-  - '@visulima/email@1.0.0-alpha.37'
+  - '@visulima/vis-binding-darwin-arm64@1.0.0-alpha.43'
+  - '@visulima/vis-binding-darwin-x64@1.0.0-alpha.43'
+  - '@visulima/vis-binding-linux-arm64-gnu@1.0.0-alpha.43'
+  - '@visulima/vis-binding-linux-arm64-musl@1.0.0-alpha.43'
+  - '@visulima/vis-binding-linux-x64-gnu@1.0.0-alpha.43'
+  - '@visulima/vis-binding-linux-x64-musl@1.0.0-alpha.43'
+  - '@visulima/vis-binding-win32-arm64-msvc@1.0.0-alpha.43'
+  - '@visulima/vis-binding-win32-x64-msvc@1.0.0-alpha.43'
+  - '@visulima/vis@1.0.0-alpha.43'
+  - '@visulima/email@1.0.0-alpha.41'
   - esbuild@0.28.1
   - js-yaml@4.1.2
   - '@opentelemetry/core@2.8.0'
@@ -476,4 +536,6 @@ packageExtensions:
       "@babel/parser": "^7.24.1"
 
 patchedDependencies:
+  '@cloudflare/containers@0.3.7': patches/@cloudflare__containers@0.3.7.patch
+  gray-matter@4.0.3: patches/gray-matter@4.0.3.patch
   recast@0.23.11: patches/recast@0.23.11.patch

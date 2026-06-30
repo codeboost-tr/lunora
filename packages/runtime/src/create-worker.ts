@@ -1,3 +1,5 @@
+import type { ExecutionContextLike } from "../../../shared/execution-context";
+import { NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
 import type { AuthAdmin, AuthIntrospector } from "./auth-admin-routes";
 import { buildAuthAdminRoutes } from "./auth-admin-routes";
 import { MAX_BODY_BYTES, readBodyBytesWithLimit, readBodyTextWithLimit, readJsonBodyWithLimit } from "./body-readers";
@@ -12,8 +14,8 @@ import type { ObservabilityEvent, ObservabilitySink, ObservabilitySinkContext } 
 import { emitRpcEvent } from "./observability";
 import { buildOrchestrationAdminRoutes } from "./orchestration-admin-routes";
 import type { FanOutSpec, QueryCoordinator } from "./query-coordinator";
-import type { ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
-import { resolveShard } from "./resolve-shard";
+import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
+import { applyJurisdiction, resolveShard } from "./resolve-shard";
 import { buildScheduledAdminRoutes } from "./scheduled-admin-routes";
 import type { SecurityOptions } from "./security-headers";
 import { decorateResponse, enforceOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
@@ -38,11 +40,6 @@ interface RpcEnvelope {
     fanOut?: FanOutSpec;
     functionPath: string;
     shardKey?: string;
-}
-
-interface ExecutionContextLike {
-    passThroughOnException: () => void;
-    waitUntil: (promise: Promise<unknown>) => void;
 }
 
 type Route = (request: Request, env: unknown, context: ExecutionContextLike) => Promise<Response> | Response;
@@ -360,6 +357,13 @@ interface ScheduledControllerLike {
 type CronHandler = (controller: ScheduledControllerLike, env: unknown, context: ExecutionContextLike) => Promise<void> | void;
 
 /**
+ * A Cloudflare Queues push-consumer handler — the worker's `queue()` entry
+ * forwards each delivered `MessageBatch` (typed `unknown` here to keep the
+ * runtime decoupled from `@lunora/queue`'s structural batch type).
+ */
+type QueueConsumerHandler = (batch: unknown, env: unknown, context: ExecutionContextLike) => Promise<void>;
+
+/**
  * A single code-defined cron job, shaped like an entry of the generated
  * `LUNORA_CRONS` map. `functionPath` is the `"namespace:fn"` to run, `args` its
  * bound arguments, and `name` the human label from the `cronJobs()` builder.
@@ -448,6 +452,23 @@ interface BackupManifest {
 }
 
 interface WorkerOptions {
+    /**
+     * An additional, async authorization gate for the `/_lunora/admin/*` plane
+     * (the Studio's HTTP + WS endpoints), OR-ed with the static {@link WorkerOptions.adminToken}
+     * bearer. When it resolves `true` for a request, that request is treated as
+     * admin-authorized even without the bearer; when it resolves `false` (or is
+     * unset) the bearer remains the only path. Evaluated once per admin request
+     * and never on the RPC/WebSocket data hot path.
+     *
+     * The intended producer is `@lunora/cloudflare-access`'s `accessAdminGate(...)`,
+     * which verifies the request's `Cf-Access-Jwt-Assertion` JWT and applies an
+     * `isAdmin(claims)` predicate — so the Studio can sit behind Cloudflare Access
+     * instead of (or alongside) a shared admin token. It takes only the request
+     * (verification needs static team-domain/aud config + the remote JWKS, no env
+     * binding), so it composes without threading async through every admin route.
+     */
+    adminGate?: (request: Request) => boolean | Promise<boolean>;
+
     /**
      * Admin bearer token expected by the export/import endpoints. When unset,
      * the endpoints respond with `ADMIN_FORBIDDEN` — the same posture the
@@ -661,6 +682,28 @@ interface WorkerOptions {
     importGlobals?: GlobalImportFunction;
 
     /**
+     * Restrict every Durable Object this worker reaches — shard DOs, the
+     * scheduler DO, the fan-out coordinator, subscriptions — to a Cloudflare
+     * data-residency jurisdiction (`"eu"`, `"us"`, `"fedramp"`). The runtime
+     * derives a jurisdiction-pinned subnamespace from {@link WorkerOptions.shardDO}
+     * and {@link WorkerOptions.schedulerDO} once, so all routing inherits it.
+     *
+     * Fail-closed: if the bound namespace does not expose `.jurisdiction()`
+     * (an older `@cloudflare/workers-types`), the worker throws rather than
+     * silently routing to the un-pinned global namespace. Omit it for the
+     * default, un-pinned behaviour.
+     *
+     * ⚠️ Set once, before the first deploy — changing it strands data. A DO name
+     * maps to a *different* ID per jurisdiction, so toggling this on an existing
+     * deployment makes every shard/scheduler call resolve to a new, empty DO; the
+     * prior data stays in the old jurisdiction and is unreachable (no in-place
+     * migration). Usually set via the schema's `.jurisdiction(...)`, which codegen
+     * threads here.
+     * @see https://developers.cloudflare.com/durable-objects/reference/data-location/
+     */
+    jurisdiction?: DurableObjectJurisdiction;
+
+    /**
      * Optional telemetry sink. When supplied, the worker emits one
      * `onRpc` event per dispatched RPC (single-shard forward or fan-out)
      * with duration / ok / error / shardKey or fanOut metadata. Sink
@@ -718,6 +761,15 @@ interface WorkerOptions {
      * `createQueryCoordinator({ registry })`.
      */
     queryCoordinator?: QueryCoordinator;
+
+    /**
+     * Cloudflare Queues push-consumer handler — the worker's `queue(batch, …)`
+     * entry forwards every delivered `MessageBatch` here. Built by codegen from
+     * `lunora/queues.ts` (via `@lunora/queue`'s `dispatchQueueBatch`, which routes
+     * by `batch.queue` to the matching `defineQueue` handler), so the runtime
+     * stays decoupled from the queue package. Omitted when no push queues exist.
+     */
+    queue?: QueueConsumerHandler;
 
     /**
      * Resolve the calling identity from the inbound RPC request. Called once
@@ -860,6 +912,13 @@ const WS_PATH = "/_lunora/ws";
 const SCHEDULER_DISPATCH_PATH = "/_lunora/scheduler/dispatch";
 /** Admin-gated POST that manually fires one code-defined cron job by name (studio "Run now"). */
 const CRON_JOBS_RUN_PATH = "/_lunora/admin/cron-jobs/run";
+/** Prefix shared by every Studio admin route (`/_lunora/admin/*`). */
+const ADMIN_PATH_PREFIX = "/_lunora/admin/";
+/** The lone cross-shard admin route that sits outside {@link ADMIN_PATH_PREFIX}. */
+const MIGRATE_PATH = "/_lunora/migrate";
+
+/** True for the admin routes the async `adminGate` may authorize — everything under `/_lunora/admin/` plus `/_lunora/migrate`. */
+const isAdminPath = (pathname: string): boolean => pathname.startsWith(ADMIN_PATH_PREFIX) || pathname === MIGRATE_PATH;
 // The cross-shard orchestration (`migrate` / `rank` / `rankpage` / `shard-traffic`)
 // + `pitr`, data-movement (`export` / `import` / `sync` / `connector/sync` /
 // `apply`), static-introspection (`functions` / `cron-jobs` / `openapi` /
@@ -988,6 +1047,12 @@ const resolveForwardContext = async (request: Request, env: unknown, resolveIden
     // the DO namespaces the dedup record by the server-minted identity, so a
     // forged id can only ever collide with the same caller's own mutations.
     const mutationId = request.headers.get("x-lunora-mutation-id");
+    // Custom-mutator push identity: a stable per-device client id + a monotonic
+    // per-client sequence. Forwarded verbatim — the DO classifies the sequence
+    // against its `__client_watermark` (already-applied / next / out-of-order),
+    // so a forged value can only reorder a caller's own mutator stream.
+    const clientId = request.headers.get("x-lunora-client-id");
+    const clientSeq = request.headers.get("x-lunora-client-seq");
 
     if (authorization) {
         headers["authorization"] = authorization;
@@ -1003,6 +1068,14 @@ const resolveForwardContext = async (request: Request, env: unknown, resolveIden
 
     if (mutationId) {
         headers["x-lunora-mutation-id"] = mutationId;
+    }
+
+    if (clientId) {
+        headers["x-lunora-client-id"] = clientId;
+    }
+
+    if (clientSeq) {
+        headers["x-lunora-client-seq"] = clientSeq;
     }
 
     // Forward the caller's IP server-side from Cloudflare's `CF-Connecting-IP`
@@ -1101,6 +1174,23 @@ const validateFanOut = (fanOut: unknown): FanOutSpec | undefined => {
     }
 
     return spec as FanOutSpec;
+};
+
+/**
+ * Dev request-loop diagnostic. With `LUNORA_DEBUG_RPC` set on the worker env
+ * (e.g. in `.dev.vars`), emit one line per RPC so a client-side request loop
+ * shows up as a wall of identical entries in the dev server (vite / wrangler)
+ * terminal — immediately naming the runaway function + shard. Off by default, so
+ * it never adds noise in production unless the flag is explicitly set. Extracted
+ * from `handleRpc` so the guard doesn't inflate that hot path's complexity.
+ */
+const logRpcDebug = (env: unknown, envelope: RpcEnvelope): void => {
+    if (!(env as { LUNORA_DEBUG_RPC?: unknown } | undefined)?.LUNORA_DEBUG_RPC) {
+        return;
+    }
+
+    // eslint-disable-next-line no-console -- intentional, flag-gated dev request-loop diagnostic
+    console.warn(`[lunora:rpc] ${envelope.fanOut ? "fan-out" : `shard=${envelope.shardKey ?? "(root)"}`} ${envelope.functionPath}`);
 };
 
 const parseEnvelope = async (request: Request): Promise<RpcEnvelope> => {
@@ -1260,6 +1350,13 @@ const checkAdminWsToken = (request: Request, expected: string | undefined): bool
  */
 interface LunoraWorker {
     fetch: (request: Request, env: unknown, context: ExecutionContextLike) => Promise<Response>;
+
+    /**
+     * Cloudflare Queues consumer entry — present only when the app declares push
+     * queues. Forwards each delivered `MessageBatch` to the configured
+     * {@link WorkerOptions.queue} handler; a no-op when none is set.
+     */
+    queue?: (batch: unknown, env: unknown, context: ExecutionContextLike) => Promise<void>;
     scheduled: (controller: ScheduledControllerLike, env: unknown, context: ExecutionContextLike) => Promise<void>;
 
     /**
@@ -1292,6 +1389,74 @@ interface LunoraWorker {
  */
 const createWorker = (options: WorkerOptions): LunoraWorker => {
     const defaultShard = options.defaultShardKey ?? "__root__";
+
+    // Pin every DO this worker reaches to the configured jurisdiction exactly
+    // once, here at the boundary. Downstream routing (`forwardToShard`,
+    // `coordinator.fanOut`, the scheduler stubs) reads these derived namespaces
+    // instead of `options.shardDO`/`options.schedulerDO`, so the residency
+    // constraint flows everywhere without threading it through each call.
+    // When `options.jurisdiction` is unset these are the bindings unchanged.
+    const shardDO = applyJurisdiction(options.shardDO, options.jurisdiction);
+    const schedulerDO = options.schedulerDO === undefined ? undefined : applyJurisdiction(options.schedulerDO, options.jurisdiction);
+
+    // Effective admin bearer for the request-time `/_lunora/admin/*` gates: the
+    // explicit `options.adminToken`, or — when unset (the `composeWorker` default,
+    // since the generated worker entry doesn't thread it) — `env.LUNORA_ADMIN_TOKEN`.
+    // Resolved once per isolate from the first request's env (env is constant
+    // within an isolate, so no cross-request race), mirroring `ensureSecurityResolved`.
+    // Without this, the local Studio's admin calls would 403 even though both it
+    // and the worker read the same `LUNORA_ADMIN_TOKEN` from `.dev.vars`.
+    let envAdminToken: string | undefined;
+    const effectiveAdminToken = (): string | undefined => options.adminToken ?? envAdminToken;
+    const resolveAdminTokenFromEnv = (env: unknown): void => {
+        if (envAdminToken !== undefined || options.adminToken !== undefined) {
+            return;
+        }
+
+        const value = ((env ?? {}) as Record<string, unknown>)["LUNORA_ADMIN_TOKEN"];
+
+        if (typeof value === "string" && value.length > 0) {
+            envAdminToken = value;
+        }
+    };
+
+    // Per-request admin grants from `options.adminGate` (e.g. a verified Cloudflare
+    // Access identity). `handle` evaluates the async gate once for `/_lunora/admin/*`
+    // requests and records the granted request here; the per-route gates consult it
+    // through `requestIsAdmin`, so an Access-authorized request passes the same SYNC
+    // gates the static bearer does — without threading async verification through
+    // every extracted admin-route builder. A `WeakSet` keyed by the request lets the
+    // entry be collected with the request, and concurrent requests never alias.
+    const accessAdminGrants = new WeakSet<Request>();
+
+    // The unified admin predicate every `/_lunora/admin/*` gate routes through: the
+    // static bearer, OR a grant `handle` recorded from `options.adminGate`.
+    const requestIsAdmin = (request: Request): boolean => checkAdminAuth(request, effectiveAdminToken()) || accessAdminGrants.has(request);
+
+    // Forward-context for the cross-shard admin orchestrators (migrate / rank /
+    // pitr / export / import / …). They authorize fanned-out per-shard RPCs by
+    // forwarding the inbound `Authorization` bearer, which an Access-authorized
+    // admin request never carries — it presented a `Cf-Access-Jwt-Assertion`,
+    // consumed by the edge `adminGate`. So an Access-only admin would clear the
+    // edge gate yet have every downstream shard admin gate reject the fan-out.
+    // When the request holds a recorded Access grant and brings no bearer of its
+    // own, mint the worker's own configured admin token into the forwarded
+    // headers, so the per-shard gates (which trust only the static bearer) accept
+    // the orchestrated calls. No static token configured → nothing to mint, and
+    // the operation fails closed downstream exactly as before.
+    const resolveAdminForwardContext = async (request: Request, env: unknown): Promise<ForwardContext> => {
+        const context = await resolveForwardContext(request, env, options.resolveIdentity);
+
+        if (accessAdminGrants.has(request) && context.headers["authorization"] === undefined) {
+            const token = effectiveAdminToken();
+
+            if (token !== undefined) {
+                context.headers["authorization"] = `Bearer ${token}`;
+            }
+        }
+
+        return context;
+    };
 
     // Fan-out and non-default shard routing are authorization-open when neither
     // `authorizeShard` nor `authorizeFanOut` is configured — any caller can name
@@ -1327,10 +1492,10 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const orchestrationAdminRoutes = buildOrchestrationAdminRoutes({
         defaultShard,
         forwardToShard,
-        isAdmin: (request) => checkAdminAuth(request, options.adminToken),
+        isAdmin: requestIsAdmin,
         queryCoordinator: options.queryCoordinator,
-        resolveForwardContext: (request, env) => resolveForwardContext(request, env, options.resolveIdentity),
-        shardDO: options.shardDO,
+        resolveForwardContext: resolveAdminForwardContext,
+        shardDO,
     });
 
     /**
@@ -1359,7 +1524,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             method: "POST",
         });
 
-        return forwardToShard(options.shardDO, shardKey, forwarded);
+        return forwardToShard(shardDO, shardKey, forwarded);
     };
 
     /**
@@ -1444,7 +1609,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
      * `/_lunora/admin/*` mutations.
      */
     const handleRunCronJob = async (request: Request, env: unknown): Promise<Response> => {
-        if (!checkAdminAuth(request, options.adminToken)) {
+        if (!requestIsAdmin(request)) {
             throw new LunoraError("admin endpoint requires a valid admin bearer", { code: "ADMIN_FORBIDDEN", status: 403 });
         }
 
@@ -1485,14 +1650,14 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const releasePoolSlot = async (candidate: { id?: unknown; instanceName?: unknown; pool?: unknown }): Promise<void> => {
         const pool = typeof candidate.pool === "string" && candidate.pool.length > 0 ? candidate.pool : undefined;
 
-        if (!pool || !options.schedulerDO || typeof candidate.id !== "string") {
+        if (!pool || !schedulerDO || typeof candidate.id !== "string") {
             return;
         }
 
         const instanceName = typeof candidate.instanceName === "string" && candidate.instanceName.length > 0 ? candidate.instanceName : "default";
 
         try {
-            await options.schedulerDO.get(options.schedulerDO.idFromName(instanceName)).fetch(
+            await schedulerDO.get(schedulerDO.idFromName(instanceName)).fetch(
                 new Request("https://scheduler.internal/complete", {
                     body: JSON.stringify({ id: candidate.id, pool }),
                     headers: { "content-type": "application/json" },
@@ -1583,13 +1748,13 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // the scheduled R2 backup (mirroring the other extracted clusters).
     const dataMovementAdminRoutes = buildDataMovementAdminRoutes({
         applyGlobals: options.applyGlobals,
-        isAdmin: (request) => checkAdminAuth(request, options.adminToken),
+        isAdmin: requestIsAdmin,
         knownTables: () => collectKnownTables(options.resolveTableSharding),
         queryCoordinator: options.queryCoordinator,
-        resolveForwardContext: (request, env) => resolveForwardContext(request, env, options.resolveIdentity),
-        shardDO: options.shardDO,
-        streamExportRows: (coordinator, headers, tables, writeRow) => streamExportRows(options, coordinator, headers, tables, writeRow),
-        streamingImport: (request, headers) => streamingImport(request, options, headers),
+        resolveForwardContext: resolveAdminForwardContext,
+        shardDO,
+        streamExportRows: (coordinator, headers, tables, writeRow) => streamExportRows(options, coordinator, headers, tables, writeRow, shardDO),
+        streamingImport: (request, headers) => streamingImport(request, options, headers, shardDO),
         syncGlobals: options.syncGlobals,
     });
 
@@ -1606,7 +1771,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
 
     /** Throw 403 unless the request carries a valid admin bearer. */
     const assertAdminAuthorized = (request: Request): void => {
-        if (!checkAdminAuth(request, options.adminToken)) {
+        if (!requestIsAdmin(request)) {
             throw new LunoraError("admin endpoint requires a valid admin bearer", { code: "ADMIN_FORBIDDEN", status: 403 });
         }
     };
@@ -1649,11 +1814,11 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     };
 
     const requireSchedulerNamespace = (): ShardNamespaceLike => {
-        if (options.schedulerDO === undefined) {
+        if (schedulerDO === undefined) {
             throw new LunoraError("scheduled endpoints require a `schedulerDO` namespace on the worker", { code: "SCHEDULER_NOT_CONFIGURED", status: 400 });
         }
 
-        return options.schedulerDO;
+        return schedulerDO;
     };
 
     const resolveSchedulerStub = (request: Request): ResolvedShard => {
@@ -1666,7 +1831,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // the admin gate, scheduler-namespace requirement, and resolved stub through
     // injected deps (mirroring the other extracted clusters below).
     const scheduledAdminRoutes = buildScheduledAdminRoutes({
-        checkWsAdmin: (request) => checkAdminAuth(request, options.adminToken) || checkAdminWsToken(request, options.adminToken),
+        checkWsAdmin: (request) => requestIsAdmin(request) || checkAdminWsToken(request, effectiveAdminToken()),
         requireSchedulerNamespace,
         resolveSchedulerStub,
         schedulerInstanceName: options.schedulerInstanceName ?? "default",
@@ -1736,7 +1901,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                 method: "POST",
             });
 
-            const response = await forwardToShard(options.shardDO, defaultShard, forwarded);
+            const response = await forwardToShard(shardDO, defaultShard, forwarded);
             const payload: { error?: { code?: string; message?: string }; result?: unknown } = await response.json();
 
             if (payload.error) {
@@ -1856,7 +2021,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             upgradeHeaders.set("x-lunora-identity-exp", forwardedExp);
         }
 
-        return forwardToShard(options.shardDO, shardKey, new Request(request, { headers: upgradeHeaders }));
+        return forwardToShard(shardDO, shardKey, new Request(request, { headers: upgradeHeaders }));
     };
 
     /**
@@ -1956,7 +2121,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         });
 
         try {
-            const response = await forwardToShard(options.shardDO, shardKey, forwarded);
+            const response = await forwardToShard(shardDO, shardKey, forwarded);
 
             // A non-2xx from the shard is reported as ok=false even though no
             // exception was thrown — the user-visible result is still an error
@@ -1998,6 +2163,12 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         }
 
         const envelope = await parseEnvelope(request);
+
+        // Dev diagnostic (opt-in via `LUNORA_DEBUG_RPC`): one line per RPC so a
+        // client-side request loop shows up as a wall of identical entries in the
+        // dev server terminal. Logged before validation so even rejected floods
+        // are visible; off by default.
+        logRpcDebug(env, envelope);
 
         if (envelope.fanOut && envelope.shardKey) {
             throw new LunoraError("RPC envelope cannot set both `shardKey` and `fanOut`", { code: "BAD_REQUEST", status: 400 });
@@ -2047,7 +2218,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             const sinkContext: ObservabilitySinkContext | undefined = context
                 ? {
                       waitUntil: (promise) => {
-                          context.waitUntil(promise);
+                          context.waitUntil?.(promise);
                       },
                   }
                 : undefined;
@@ -2065,7 +2236,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                 }
 
                 try {
-                    const result = await coordinator.fanOut(options.shardDO, {
+                    const result = await coordinator.fanOut(shardDO, {
                         args: envelope.args ?? {},
                         fanOut: envelope.fanOut,
                         functionPath: envelope.functionPath,
@@ -2286,7 +2457,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                 };
 
                 try {
-                    await streamExportRows(options, coordinator, forwardedHeaders, tables, writeRow);
+                    await streamExportRows(options, coordinator, forwardedHeaders, tables, writeRow, shardDO);
                     streamController.close();
                 } catch (error: unknown) {
                     // Capture the failure so it propagates past `put` — a stream
@@ -2404,7 +2575,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                 method: "POST",
             });
 
-            await forwardToShard(options.shardDO, defaultShard, recordRequest);
+            await forwardToShard(shardDO, defaultShard, recordRequest);
         } catch {
             // Best-effort: a recording failure must be silent and must never
             // affect the auth response that already went out.
@@ -2435,11 +2606,19 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         const basePath = options.authBasePath ?? DEFAULT_AUTH_BASE_PATH;
 
         if (isAuthAttemptPath(url.pathname, basePath)) {
-            context.waitUntil(recordAuthAttempt(env, authResponse.status >= 400 ? "fail" : "ok"));
+            context.waitUntil?.(recordAuthAttempt(env, authResponse.status >= 400 ? "fail" : "ok"));
         }
 
         return authResponse;
     };
+
+    // Resolved once at construction so the per-request handler can skip the custom-route
+    // lookup entirely when there are none. Treat an empty object as "no routes": the
+    // generated composed/app workers always pass a literal `routes: {}` (never `undefined`),
+    // so a truthiness check alone would never actually skip the work it claims to. Holding
+    // the narrowed map (not just a boolean) lets the handler index it without a non-null
+    // assertion.
+    const customRoutes = options.routes !== undefined && Object.keys(options.routes).length > 0 ? options.routes : undefined;
 
     const internalRoutes: Record<string, InternalRoute> = {
         [WS_PATH]: (request, env, url) => handleWebSocketUpgrade(request, env, url),
@@ -2491,6 +2670,27 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         }
     };
 
+    // Cloudflare Access (or any) admin gate: when configured, verify it ONCE for
+    // an admin path and record a grant the per-route sync gates consult via
+    // `requestIsAdmin`. Restricted to `isAdminPath` so the verification never runs
+    // on the `/_lunora/rpc` + `/_lunora/ws` data hot path. A gate that throws
+    // (rather than returning `false`) degrades to "no grant" — fail closed for the
+    // gate, open for the static bearer — so a request carrying a valid admin token
+    // is never locked out, and the throw never 500s the admin request.
+    const applyAdminGate = async (request: Request, pathname: string): Promise<void> => {
+        if (options.adminGate === undefined || !isAdminPath(pathname)) {
+            return;
+        }
+
+        try {
+            if (await options.adminGate(request)) {
+                accessAdminGrants.add(request);
+            }
+        } catch {
+            // No grant recorded; `requestIsAdmin` still honours the static admin token.
+        }
+    };
+
     const handle = async (request: Request, env: unknown, context: ExecutionContextLike): Promise<Response> => {
         const url = new URL(request.url);
 
@@ -2520,12 +2720,17 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         }
 
         // Auth providers register routes as `"METHOD path"` (e.g. `"GET /auth/signin"`).
-        // We also accept legacy pathname-only keys for ad-hoc handlers.
-        const methodAndPath = `${request.method} ${url.pathname}`;
-        const route = options.routes?.[methodAndPath] ?? options.routes?.[url.pathname];
+        // We also accept legacy pathname-only keys for ad-hoc handlers. Guard the
+        // whole lookup behind `customRoutes` (resolved once at construction) so the
+        // common composed-worker path (no custom routes) skips the `"METHOD path"`
+        // string allocation and the two object reads on every request.
+        if (customRoutes) {
+            const methodAndPath = `${request.method} ${url.pathname}`;
+            const route = customRoutes[methodAndPath] ?? customRoutes[url.pathname];
 
-        if (route) {
-            return route(request, env, context);
+            if (route) {
+                return route(request, env, context);
+            }
         }
 
         // Internal `/_lunora/*` endpoints, keyed by pathname. Each entry adapts
@@ -2534,6 +2739,8 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         const internalRoute = internalRoutes[url.pathname];
 
         if (internalRoute) {
+            await applyAdminGate(request, url.pathname);
+
             return internalRoute(request, env, url, context);
         }
 
@@ -2552,13 +2759,18 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     return {
         async fetch(request, env, context) {
             if (options.passThroughOnException) {
-                context.passThroughOnException();
+                context.passThroughOnException?.();
             }
 
             // Resolve env-driven security knobs before the preflight/CSRF guards
             // below read `resolvedSecurity`, so opt-outs and env CORS apply from
             // the first request per isolate (not just the second onward).
             ensureSecurityResolved(env);
+
+            // Pick up `env.LUNORA_ADMIN_TOKEN` for the admin gates (see top of
+            // createWorker), so the Studio's admin calls authenticate when the
+            // token lives only in env (the composed-worker default).
+            resolveAdminTokenFromEnv(env);
 
             // CORS preflight is answered up front for allowlisted origins; its
             // own response already carries the `Access-Control-Allow-*` headers,
@@ -2584,6 +2796,12 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             } catch (error: unknown) {
                 return decorateResponse(toErrorResponse(error), request, resolvedSecurity);
             }
+        },
+        async queue(batch, env, context) {
+            // Forward to the codegen-built push-consumer handler (which routes by
+            // `batch.queue` via `@lunora/queue`). A no-op when the app declares no
+            // push queues, so re-exporting `queue` unconditionally is harmless.
+            await options.queue?.(batch, env, context);
         },
         async scheduled(controller, env, context) {
             await handleScheduled(controller, env, context);
@@ -2702,15 +2920,85 @@ const withFrameworkWorker = (host: FrameworkHostHandler, optionsInput: Framework
 
     return {
         fetch: (request, env, context) => build(optionsFactory(env)).fetch(request, env, context),
+        queue: (batch, env, context) => build(optionsFactory(env)).queue?.(batch, env, context) ?? Promise.resolve(),
         scheduled: (controller, env, context) => build(optionsFactory(env)).scheduled(controller, env, context),
         serverQuery: (request, env, reference, args, options) => build(optionsFactory(env)).serverQuery(request, env, reference, args, options),
     };
 };
 
+/**
+ * Options for {@link createLunoraHandler}. Either an `(env) => options` factory
+ * (full control — for bindings that only exist at request time), or a partial
+ * {@link FrameworkWorkerOptions} object whose `shardDO` defaults to the
+ * conventional `env.SHARD` binding. Pass nothing for the common case.
+ */
+type LunoraHandlerOptions = ((env: unknown) => FrameworkWorkerOptions) | Partial<FrameworkWorkerOptions>;
+
+/**
+ * Resolve per-request Lunora worker options. A factory is called with the
+ * request `env`; a partial object has its `shardDO` defaulted to `env.SHARD` so
+ * the common case needs no configuration. Throws a clear error when no shard
+ * namespace can be found — a wiring mistake, not a runtime condition to swallow.
+ */
+const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): FrameworkWorkerOptions => {
+    if (typeof options === "function") {
+        return options(env);
+    }
+
+    const shardDO = options.shardDO ?? (env as { SHARD?: ShardNamespaceLike } | undefined)?.SHARD;
+
+    if (!shardDO) {
+        throw new Error(
+            "@lunora/runtime: no shard Durable Object namespace found. Bind `SHARD` in wrangler.jsonc, or pass `createLunoraHandler({ shardDO: env.MY_SHARD })`.",
+        );
+    }
+
+    return { ...options, shardDO };
+};
+
+/**
+ * Build a framework-neutral request handler for Lunora's realtime plane
+ * (`/_lunora/rpc`, `/_lunora/ws`, `/_lunora/admin/*`). This is the **one shared
+ * seam** every web-standard framework integration mounts — Hono, Nitro/h3,
+ * Elysia, or any WinterCG host running on Cloudflare Workers — so each is a
+ * 1–2 line bridge (`(request, env, ctx) => Response`) rather than a bespoke
+ * adapter package.
+ *
+ * Mount it under `/_lunora/*` (or whatever path you reserve) inside your app's
+ * router; everything else stays your framework's. The host supplies, per
+ * request: a Web `Request`, the Cloudflare `env` (carrying the `SHARD` Durable
+ * Object namespace), and — when available — the `ExecutionContext`. The
+ * `101 Switching Protocols` WebSocket-upgrade `Response` (with its `webSocket`)
+ * is returned verbatim, so the framework streams the socket through unchanged.
+ *
+ * ```ts
+ * // Hono
+ * const lunora = createLunoraHandler();
+ * app.use("/_lunora/*", (c) => lunora(c.req.raw, c.env, c.executionCtx));
+ *
+ * // Nitro / h3
+ * const lunora = createLunoraHandler();
+ * export default defineEventHandler((event) => {
+ *   const { ctx, env } = event.context.cloudflare;
+ *   return lunora(toWebRequest(event), env, ctx);
+ * });
+ * ```
+ *
+ * `shardDO` defaults to `env.SHARD`; pass `options` (or an `(env) => options`
+ * factory) to add `auth`, `crons`, a `security` posture, or a custom namespace.
+ * A new worker is composed per request because the options (and the `SHARD`
+ * binding they default from) are only known once `env` arrives.
+ * @param options Partial worker options (default `shardDO: env.SHARD`), or an `(env) => options` factory.
+ */
+const createLunoraHandler =
+    (options: LunoraHandlerOptions = {}): ((request: Request, env: unknown, context?: ExecutionContextLike) => Promise<Response>) =>
+    (request, env, context) =>
+        createWorker(resolveLunoraOptions(options, env)).fetch(request, env, context ?? NOOP_EXECUTION_CONTEXT);
+
 /** Re-exported helper so callers can roundtrip envelopes in tests. */
 const defineRpcEnvelope = (envelope: RpcEnvelope): RpcEnvelope => envelope;
 
-export { composeWorker, createWorker, defineRpcEnvelope, withFrameworkWorker };
+export { composeWorker, createLunoraHandler, createWorker, defineRpcEnvelope, resolveLunoraOptions, withFrameworkWorker };
 export type {
     AdminTableResolver,
     BackupManifest,
@@ -2718,7 +3006,6 @@ export type {
     CronHandler,
     CronJobDispatch,
     CronJobInfo,
-    ExecutionContextLike,
     FrameworkHostHandler,
     FrameworkWorkerOptions,
     FrameworkWorkerOptionsInput,
@@ -2735,7 +3022,9 @@ export type {
     HttpActionContext,
     HttpActionLike,
     HttpRouterLike,
+    LunoraHandlerOptions,
     LunoraWorker,
+    QueueConsumerHandler,
     ResolvedIdentity,
     Route,
     RpcContext,
@@ -2753,6 +3042,7 @@ export type {
     WorkerOptions,
 };
 
+export { type ExecutionContextLike, NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
 export type {
     AuthAdmin,
     AuthCapabilities,
@@ -2760,7 +3050,6 @@ export type {
     AuthIntrospector,
     AuthPage,
     AuthSession,
-    AuthTimestamp,
     AuthUser,
     ListAuthUsersOptions,
 } from "./auth-admin-routes";

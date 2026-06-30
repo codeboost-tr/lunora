@@ -1,11 +1,14 @@
 /* eslint-disable no-secrets/no-secrets -- emitted builder source: the string fragments are framework API type names (e.g. "SchedulerDeclaration<Env>"), not credentials. */
 import { GENERATED_HEADER } from "./emit";
+import type { JurisdictionIR } from "./ir";
 
 /** Which capability methods the generated `defineApp` builder exposes — one flag per package-backed feature the app actually uses. */
 interface EmitAppOptions {
+    /** App depends on `@lunora/cloudflare-access` → emit `.access()` (wire the Cloudflare Access `resolveIdentity`, composed ahead of `@lunora/auth` when both are present). */
+    hasAccess: boolean;
     /** App uses `@lunora/ai` / `ctx.ai` → emit `.ai()` (override the Workers AI binding backing `ctx.ai`). */
     hasAi: boolean;
-    /** App uses `@lunora/analytics` / `ctx.analytics` → emit `.analytics()` (override the dataset backing `ctx.analytics`). */
+    /** App uses `@lunora/bindings/analytics` / `ctx.analytics` → emit `.analytics()` (override the dataset backing `ctx.analytics`). */
     hasAnalytics: boolean;
     /** App depends on `@lunora/auth` → emit `.auth()` + the lazy build/migrate dance. */
     hasAuth: boolean;
@@ -19,12 +22,16 @@ interface EmitAppOptions {
     hasHyperdrive: boolean;
     /** Schema declares **Hyperdrive-backed** `.global({ backend: "hyperdrive" })` tables → emit `.hyperdriveGlobal()` (reactive Postgres/MySQL ctx-db over Hyperdrive). */
     hasHyperdriveGlobal: boolean;
-    /** App uses `@lunora/images` / `ctx.images` → emit `.images()`. */
+    /** App uses `@lunora/bindings/images` / `ctx.images` → emit `.images()`. */
     hasImages: boolean;
-    /** App uses `@lunora/kv` / `ctx.kv` → emit `.kv()`. */
+    /** App uses `@lunora/bindings/kv` / `ctx.kv` → emit `.kv()`. */
     hasKv: boolean;
     /** App uses `@lunora/payment` / `ctx.payments` → emit `.payment()`. */
     hasPayments: boolean;
+    /** App declares push queues (`defineQueue`) → wire `LUNORA_QUEUE_REGISTRY` into the worker's `queue()` consumer entry. */
+    hasQueue: boolean;
+    /** App uses `@lunora/bindings/r2sql` / `ctx.r2sql` → emit `.r2sql()`. */
+    hasR2sql: boolean;
     /** App imports `@lunora/scheduler` / declares crons → emit `.scheduler()`. */
     hasScheduler: boolean;
     /** App uses `@lunora/storage` → emit `.storage()` (DO `ctx.storage` + studio file browser). */
@@ -33,6 +40,8 @@ interface EmitAppOptions {
     hasVectors: boolean;
     /** App declares Cloudflare Workflows (`defineWorkflow`) → wire `options.workflowsClient` so the studio's workflow-instance proxy can reach the CF REST API. */
     hasWorkflow: boolean;
+    /** Schema declares `.jurisdiction("…")` → pin every DO the worker reaches (shards, fan-out, scheduler, containers) to the Cloudflare data-residency jurisdiction. */
+    jurisdiction?: JurisdictionIR;
     /** Project depends on the unscoped `lunorash` umbrella → import the runtime via `lunorash/runtime` instead of `@lunora/runtime`. */
     useUmbrella: boolean;
     /** An OpenAPI spec is emitted (`openapi.ts`) → wire `openApiSpec` into the worker. */
@@ -63,15 +72,43 @@ const LONG_TAIL: ReadonlyArray<readonly [keyof EmitAppOptions, string, string, s
     ["hasImages", "images", "images", "Override the Images binding backing `ctx.images` (defaults to `env.IMAGES`)."],
     ["hasKv", "kv", "kv", "Override the Workers KV binding backing `ctx.kv` (defaults to `env.KV`)."],
     ["hasPayments", "payment", "payment", "Wire the payment options backing `ctx.payments`."],
+    [
+        "hasR2sql",
+        "r2sql",
+        "r2sql",
+        "Wire the R2 SQL client backing `ctx.r2sql` — build it with `createR2Sql({ accountId, apiToken, bucket })` (defaults to env `R2_SQL_TOKEN` / `R2_SQL_ACCOUNT_ID` / `R2_SQL_BUCKET`).",
+    ],
     ["hasVectors", "vectors", "vectors", "Wire the Vectorize index map backing `ctx.vectors`."],
 ];
 
 /** Whether any long-tail (`shardExtras`-backed) capability method is emitted. */
 const hasAnyLongTail = (options: EmitAppOptions): boolean => LONG_TAIL.some(([flag]) => options[flag]);
 
+/** `@lunora/cloudflare-access` imports — `composeResolvers` only when `@lunora/auth` also wires a resolver to fall back to. */
+const buildAccessImports = (hasAccess: boolean, hasAuth: boolean): string[] =>
+    hasAccess
+        ? [
+              `import type { CreateAccessResolverOptions } from "@lunora/cloudflare-access";`,
+              `import { createAccessResolver${hasAuth ? ", composeResolvers" : ""} } from "@lunora/cloudflare-access";`,
+          ]
+        : [];
+
 /** Import lines — only what the enabled capabilities need. Add-ons via `@lunora/*`; the runtime via the umbrella subpath when the app depends on `lunora`. */
 const buildImportLines = (options: EmitAppOptions): string[] => {
-    const { hasAuth, hasFramework, hasGlobal, hasHyperdriveGlobal, hasScheduler, hasStorage, hasWorkflow, useUmbrella, wantsOpenApi, wantsOpenRpc } = options;
+    const {
+        hasAccess,
+        hasAuth,
+        hasFramework,
+        hasGlobal,
+        hasHyperdriveGlobal,
+        hasQueue,
+        hasScheduler,
+        hasStorage,
+        hasWorkflow,
+        useUmbrella,
+        wantsOpenApi,
+        wantsOpenRpc,
+    } = options;
     const runtimeModule = useUmbrella ? "lunorash/runtime" : "@lunora/runtime";
 
     const runtimeTypeImports = ["ExecutionContextLike", "LunoraWorker", "Route", "ScheduledControllerLike", "ShardNamespaceLike", "WorkerOptions"];
@@ -97,6 +134,7 @@ const buildImportLines = (options: EmitAppOptions): string[] => {
                   `import { createAuth, createAuthAdmin, ensureMigrated, handleAuthRequest, lunoraD1Adapter } from "@lunora/auth";`,
               ]
             : []),
+        ...buildAccessImports(hasAccess, hasAuth),
         ...(hasGlobal
             ? [
                   `import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";`,
@@ -123,6 +161,7 @@ const buildImportLines = (options: EmitAppOptions): string[] => {
         ...(hasGlobal || hasHyperdriveGlobal ? [`import schema from "../schema.js";`] : []),
         `import { LUNORA_CRONS } from "./crons.js";`,
         `import { LUNORA_FUNCTIONS } from "./functions.js";`,
+        ...(hasQueue ? [`import { dispatchQueueBatch } from "@lunora/queue";`, `import { LUNORA_QUEUE_REGISTRY } from "./queues.js";`] : []),
         ...(wantsOpenApi ? [`import { openApiSpec } from "./openapi.js";`] : []),
         ...(wantsOpenRpc ? [`import { openRpcSpec } from "./openrpc.js";`] : []),
         `import { createShardDO } from "./shard.js";`,
@@ -196,9 +235,10 @@ interface AuthDeclaration<Env> {
 
 /** Builder instance fields (private state recorded by the fluent methods). */
 const buildFieldLines = (options: EmitAppOptions): string[] => [
+    ...(options.hasAccess ? [`    private accessSelector?: Selector<Env, CreateAccessResolverOptions>;`] : []),
     `    private adminToken?: Selector<Env, string>;`,
     ...(options.hasAuth ? [`    private authDeclaration?: AuthDeclaration<Env>;`] : []),
-    `    private readonly extendFns: ((env: Env) => Partial<WorkerOptions>)[] = [];`,
+    `    private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];`,
     ...(options.hasGlobal ? [`    private globalDeclaration?: GlobalDeclaration<Env>;`] : []),
     ...(options.hasHyperdriveGlobal ? [`    private hyperdriveGlobalDeclaration?: HyperdriveGlobalDeclaration<Env>;`] : []),
     `    private readonly routeMap: Record<string, Route> = {};`,
@@ -221,6 +261,16 @@ const buildLongTailMethods = (options: EmitAppOptions): string[] =>
 
 /** Fluent capability methods (always-on ones plus the feature-gated ones). */
 const buildMethodBlocks = (options: EmitAppOptions): string[] => [
+    ...(options.hasAccess
+        ? [
+              `    /** Wire Cloudflare Access (Zero Trust) — verifies the \`Cf-Access-Jwt-Assertion\` JWT and feeds the identity into \`ctx.auth\` / RLS via \`resolveIdentity\`. When \`.auth(...)\` is also configured, Access is composed ahead of it (Access wins when its JWT is present; everyone else falls through to the app session). */
+    public access(selector: Selector<Env, CreateAccessResolverOptions>): this {
+        this.accessSelector = selector;
+
+        return this;
+    }`,
+          ]
+        : []),
     `    /** Bearer token gating the \`/_lunora/admin/*\` endpoints the studio calls. */
     public admin(selector: Selector<Env, string>): this {
         this.adminToken = selector;
@@ -237,8 +287,8 @@ const buildMethodBlocks = (options: EmitAppOptions): string[] => [
     }`,
           ]
         : []),
-    `    /** Escape hatch — merge raw \`WorkerOptions\` (anything not yet sugared) over the derived options at build time. */
-    public extend(fn: (env: Env) => Partial<WorkerOptions>): this {
+    `    /** Escape hatch — merge raw \`WorkerOptions\` (anything not yet sugared) over the derived options at build time. The second \`derived\` argument is a snapshot of the options assembled so far (after \`.auth(...)\` etc.), so you can compose rather than clobber — e.g. wrap \`derived.resolveIdentity\` instead of replacing it. */
+    public extend(fn: (env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>): this {
         this.extendFns.push(fn);
 
         return this;
@@ -373,7 +423,7 @@ const buildShardFactoryBody = (options: EmitAppOptions): string => {
                           const namespace = this.schedulerDeclaration?.namespace(env);
                           const origin = this.schedulerDeclaration?.origin?.(env);
 
-                          return namespace && origin ? createScheduler({ namespace, originUrl: origin }) : undefined;
+                          return namespace && origin ? createScheduler({${options.jurisdiction ? ` jurisdiction: ${JSON.stringify(options.jurisdiction)},` : ""} namespace, originUrl: origin }) : undefined;
                       },
                   }
                 : {}),`,
@@ -457,14 +507,47 @@ const buildWorkerOptionLines = (options: EmitAppOptions): string[] => [
         }`,
           ]
         : []),
+    // Cloudflare Access — runs AFTER the auth block so it can compose ahead of
+    // the better-auth resolver rather than clobber it. With `.auth()` present,
+    // a request carrying a verified Access JWT is authenticated by Access and
+    // everyone else falls through to the app session; without it, Access is the
+    // sole resolver.
+    ...(options.hasAccess
+        ? [
+              options.hasAuth
+                  ? `        if (this.accessSelector) {
+            const accessResolver = createAccessResolver(this.accessSelector(env));
+            const fallback = options.resolveIdentity;
+
+            options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;
+        }`
+                  : `        if (this.accessSelector) {
+            options.resolveIdentity = createAccessResolver(this.accessSelector(env));
+        }`,
+          ]
+        : []),
 ];
 
 /** The `shardDO` + spec fields the worker always (or conditionally) carries. */
 const buildBaseWorkerOptions = (options: EmitAppOptions): string[] => [
     `            cronJobs: LUNORA_CRONS,`,
     `            functions: LUNORA_FUNCTIONS,`,
+    // Schema `.jurisdiction("…")` pins every DO the worker reaches to the
+    // Cloudflare data-residency region. Emitted only when declared, so apps
+    // without it keep the un-pinned global namespace (and unchanged output).
+    ...(options.jurisdiction ? [`            jurisdiction: ${JSON.stringify(options.jurisdiction)},`] : []),
     ...(options.wantsOpenApi ? [`            openApiSpec,`] : []),
     ...(options.wantsOpenRpc ? [`            openRpcSpec,`] : []),
+    // The push-consumer handler backing the worker's `queue(batch, …)` entry:
+    // routes each delivered batch to its `defineQueue` handler. Built from
+    // `@lunora/queue` here (keeping the runtime decoupled) and wired only when the
+    // app declares push queues in `lunora/queues.ts`.
+    ...(options.hasQueue
+        ? [
+              `            queue: (batch: unknown, queueEnv: unknown, _context: ExecutionContextLike): Promise<void> =>`,
+              `                dispatchQueueBatch(batch as Parameters<typeof dispatchQueueBatch>[0], LUNORA_QUEUE_REGISTRY, { env: queueEnv as Record<string, unknown> }),`,
+          ]
+        : []),
     `            routes: this.routeMap,`,
     `            shardDO: this.shardSelector?.(env) ?? (undefined as unknown as ShardNamespaceLike),`,
 ];
@@ -719,7 +802,16 @@ ${buildWorkerLine}
                 worker ??= buildWorker(rawEnv as Env);
 
                 return worker.serverQuery(request, rawEnv, reference, args, options);
-            },
+            },${
+                options.hasQueue
+                    ? `
+            queue: async (batch: unknown, rawEnv: unknown, context: ExecutionContextLike): Promise<void> => {
+                worker ??= buildWorker(rawEnv as Env);
+
+                return worker.queue?.(batch, rawEnv, context);
+            },`
+                    : ""
+            }
         };
 
         if (this.emailHandler) {
@@ -742,7 +834,7 @@ ${buildBaseWorkerOptions(options).join("\n")}
         }
 
 ${workerOptionLines.join("\n\n")}${workerOptionLines.length > 0 ? "\n\n" : ""}        for (const fn of this.extendFns) {
-            Object.assign(options, fn(env));
+            Object.assign(options, fn(env, { ...options }));
         }
 
         return options;

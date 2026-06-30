@@ -1,6 +1,6 @@
 {
     "name": "@lunora/db",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.9",
     "description": "TanStack DB binding: typed, live-synced collections and a durable offline outbox over the Lunora client",
     "keywords": [
         "cloudflare",
@@ -25,7 +25,7 @@
         "directory": "packages/db"
     },
     "files": [
-        "dist",
+        "./dist",
         "__assets__",
         "README.md",
         "LICENSE.md"
@@ -40,7 +40,18 @@
             "types": "./dist/index.d.ts",
             "import": "./dist/index.mjs"
         },
+        "./collections": {
+            "types": "./dist/collections/index.d.ts",
+            "import": "./dist/collections/index.mjs"
+        },
+        "./mutators": {
+            "types": "./dist/mutators/index.d.ts",
+            "import": "./dist/mutators/index.mjs"
+        },
         "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "access": "public"
     },
     "scripts": {
         "build": "pnpm exec packem build --development",
@@ -51,10 +62,13 @@
         "lint:prettier:fix": "prettier --write .",
         "lint:types": "tsc --noEmit",
         "test": "vitest run",
-        "test:coverage": "vitest run --coverage"
+        "test:coverage": "vitest run --coverage",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "workspace:*"
+        "@lunora/client": "1.0.0-alpha.9"
     },
     "devDependencies": {
         "@tanstack/db": "catalog:frontend",
@@ -63,6 +77,7 @@
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/server",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.7",
     "description": "Server primitives for Lunora: defineSchema, defineTable, query, mutation, and action",
     "keywords": [
         "backend",
@@ -25,7 +25,7 @@
         "directory": "packages/server"
     },
     "files": [
-        "dist",
+        "./dist",
         "README.md",
         "LICENSE.md",
         "__assets__"
@@ -58,6 +58,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -68,11 +71,14 @@
         "lint:types": "tsc --noEmit",
         "test": "vitest run",
         "test:coverage": "vitest run --coverage",
-        "test:bench": "vitest bench --run --config vitest.bench.config.ts"
+        "test:bench": "vitest bench --run --config vitest.bench.config.ts",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/scheduler": "workspace:*",
-        "@lunora/values": "workspace:*",
+        "@lunora/scheduler": "1.0.0-alpha.3",
+        "@lunora/values": "1.0.0-alpha.3",
         "drizzle-orm": "catalog:drizzle",
         "hono": "catalog:http"
     },
@@ -82,6 +88,7 @@
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },

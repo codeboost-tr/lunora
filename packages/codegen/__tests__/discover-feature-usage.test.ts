@@ -11,22 +11,33 @@ import { buildStudioFeatures, discoverFeatureUsage } from "../src/discover-featu
 let workdir: string;
 
 const ALL_OFF: FeatureUsage = {
+    access: false,
     ai: false,
     analytics: false,
     browser: false,
+    flags: false,
     hyperdrive: false,
     images: false,
     kv: false,
     mail: false,
     payments: false,
     pipelines: false,
+    r2sql: false,
     scheduler: false,
     storage: false,
     vectors: false,
     workflows: false,
 };
 
-const NO_SIGNALS = { cronCount: 0, dependencies: new Set<string>(), storageColumnCount: 0, storageRuleCount: 0, vectorIndexCount: 0, workflowCount: 0 };
+const NO_SIGNALS = {
+    cronCount: 0,
+    dependencies: new Set<string>(),
+    queueCount: 0,
+    storageColumnCount: 0,
+    storageRuleCount: 0,
+    vectorIndexCount: 0,
+    workflowCount: 0,
+};
 
 describe("discover-feature-usage", () => {
     beforeEach(() => {
@@ -88,13 +99,14 @@ describe("discover-feature-usage", () => {
     it("detects the new Cloudflare-capability features via import or the `ctx.*` helper", () => {
         expect.assertions(12);
 
-        // Imports flip kv / analytics / hyperdrive / images / browser / pipelines.
-        writeSource("flag.ts", `import { createKv } from "@lunora/kv";\nexport const a = () => createKv();`);
-        writeSource("track.ts", `import { createAnalytics } from "@lunora/analytics";\nexport const b = () => createAnalytics();`);
+        // Imports flip kv / analytics / hyperdrive / images / browser. Pipelines
+        // ships from `@lunora/bindings/analytics`, so a plain import must NOT flip it — it is
+        // detected solely via the `ctx.pipelines` read (asserted below).
+        writeSource("flag.ts", `import { createKv } from "@lunora/bindings/kv";\nexport const a = () => createKv();`);
+        writeSource("track.ts", `import { createAnalytics } from "@lunora/bindings/analytics";\nexport const b = () => createAnalytics();`);
         writeSource("pg.ts", `import { createHyperdrive } from "@lunora/hyperdrive";\nexport const c = () => createHyperdrive();`);
-        writeSource("img.ts", `import { createImages } from "@lunora/images";\nexport const d = () => createImages();`);
+        writeSource("img.ts", `import { createImages } from "@lunora/bindings/images";\nexport const d = () => createImages();`);
         writeSource("shot.ts", `import { createBrowser } from "@lunora/browser";\nexport const e = () => createBrowser();`);
-        writeSource("ship.ts", `import { createPipeline } from "@lunora/pipelines";\nexport const f = () => createPipeline();`);
 
         const usage = discoverFeatureUsage(newProject(), workdir);
 
@@ -103,7 +115,7 @@ describe("discover-feature-usage", () => {
         expect(usage.hyperdrive).toBe(true);
         expect(usage.images).toBe(true);
         expect(usage.browser).toBe(true);
-        expect(usage.pipelines).toBe(true);
+        expect(usage.pipelines).toBe(false);
 
         // The `ctx.*` reads flip them too — note hyperdrive is reached via `ctx.sql`
         // and pipelines via `ctx.pipelines`.
@@ -124,6 +136,41 @@ describe("discover-feature-usage", () => {
         expect(viaCtx.images).toBe(true);
         expect(viaCtx.browser).toBe(true);
         expect(viaCtx.pipelines).toBe(true);
+    });
+
+    it("detects ctx.access via a `ctx.access` read or a bare `@lunora/cloudflare-access` import", () => {
+        expect.assertions(3);
+
+        writeSource("who.ts", `export const whoAmI = async (ctx) => ctx.access.email;`);
+        const viaContext = discoverFeatureUsage(newProject(), workdir);
+
+        rmSync(join(workdir, "who.ts"));
+        writeSource("res.ts", `import { createAccessResolver } from "@lunora/cloudflare-access";\nexport const r = () => createAccessResolver({});`);
+        const viaImport = discoverFeatureUsage(newProject(), workdir);
+
+        // The `accessContext()` middleware imports the `/context` subpath, NOT the
+        // bare specifier — so it must NOT trip the global-wiring probe.
+        rmSync(join(workdir, "res.ts"));
+        writeSource("mw.ts", `import { accessContext } from "@lunora/cloudflare-access/context";\nexport const q = accessContext();`);
+        const viaMiddleware = discoverFeatureUsage(newProject(), workdir);
+
+        expect(viaContext.access).toBe(true);
+        expect(viaImport.access).toBe(true);
+        expect(viaMiddleware.access).toBe(false);
+    });
+
+    it("detects flags via either the `@lunora/flags` import or a `ctx.flags` read", () => {
+        expect.assertions(2);
+
+        writeSource("flags.ts", `import { defineFlags } from "@lunora/flags";\nexport default defineFlags({ provider: () => ({}) });`);
+        const viaImport = discoverFeatureUsage(newProject(), workdir);
+
+        rmSync(join(workdir, "flags.ts"));
+        writeSource("gate.ts", `export const list = async (ctx) => ctx.flags.boolean("x", false);`);
+        const viaContext = discoverFeatureUsage(newProject(), workdir);
+
+        expect(viaImport.flags).toBe(true);
+        expect(viaContext.flags).toBe(true);
     });
 
     it("flips a flag on a `ctx.*` helper read even without the package import", () => {
@@ -175,8 +222,10 @@ describe("discover-feature-usage", () => {
             expect.assertions(1);
 
             expect(buildStudioFeatures(ALL_OFF, NO_SIGNALS)).toStrictEqual({
+                flags: false,
                 mail: false,
                 payments: false,
+                queues: false,
                 scheduler: false,
                 storage: false,
                 vectors: false,
@@ -196,6 +245,7 @@ describe("discover-feature-usage", () => {
             const result = buildStudioFeatures(ALL_OFF, {
                 cronCount: 1,
                 dependencies: new Set<string>(),
+                queueCount: 0,
                 storageColumnCount: 2,
                 storageRuleCount: 0,
                 vectorIndexCount: 3,
@@ -217,6 +267,14 @@ describe("discover-feature-usage", () => {
             const result = buildStudioFeatures(ALL_OFF, { ...NO_SIGNALS, dependencies: new Set(["@lunora/mail", "@lunora/payment"]) });
 
             expect(result).toMatchObject({ mail: true, payments: true });
+        });
+
+        it("shows the flags page from a ctx.flags read or an @lunora/flags dependency", () => {
+            expect.assertions(3);
+
+            expect(buildStudioFeatures(ALL_OFF, NO_SIGNALS).flags).toBe(false);
+            expect(buildStudioFeatures({ ...ALL_OFF, flags: true }, NO_SIGNALS).flags).toBe(true);
+            expect(buildStudioFeatures(ALL_OFF, { ...NO_SIGNALS, dependencies: new Set(["@lunora/flags"]) }).flags).toBe(true);
         });
     });
 });

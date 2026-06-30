@@ -17,7 +17,7 @@ import {
     refreshCodegenProject,
     runCodegen,
 } from "../src/index";
-import type { FunctionIR, SchemaIR } from "../src/ir";
+import type { FunctionIR, SchemaIR, ShapeIR } from "../src/ir";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "simple");
@@ -63,6 +63,46 @@ describe("run-codegen", () => {
             expect(result.generated.dataModel).toContain("text: string;");
         });
 
+        it("is silent and output-unchanged when LUNORA_CODEGEN_TIMING is unset", () => {
+            expect.assertions(3);
+
+            const priorFlag = process.env["LUNORA_CODEGEN_TIMING"];
+            // eslint-disable-next-line no-console -- capture the opt-in timing line under test.
+            const originalError = console.error;
+            const errors: string[] = [];
+
+            // eslint-disable-next-line no-console -- temporarily intercept the diagnostic line.
+            console.error = (...arguments_: unknown[]): void => {
+                errors.push(arguments_.map(String).join(" "));
+            };
+
+            let withFlag: ReturnType<typeof runCodegen>;
+            let withoutFlag: ReturnType<typeof runCodegen>;
+
+            try {
+                delete process.env["LUNORA_CODEGEN_TIMING"];
+                withoutFlag = runCodegen({ projectRoot: workdir });
+
+                process.env["LUNORA_CODEGEN_TIMING"] = "1";
+                withFlag = runCodegen({ projectRoot: workdir });
+            } finally {
+                // eslint-disable-next-line no-console -- restore the original implementation.
+                console.error = originalError;
+
+                if (priorFlag === undefined) {
+                    delete process.env["LUNORA_CODEGEN_TIMING"];
+                } else {
+                    process.env["LUNORA_CODEGEN_TIMING"] = priorFlag;
+                }
+            }
+
+            // Exactly one diagnostic line — emitted by the flagged run only.
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toMatch(/@lunora\/codegen: codegen took \d+ms \(discovery \d+ms, emit \d+ms\)/u);
+            // The instrumentation is side-effect-free on the generated output.
+            expect(withFlag.generated).toStrictEqual(withoutFlag.generated);
+        });
+
         it("does not wire @lunora/ai for a project that doesn't use it", () => {
             expect.assertions(2);
 
@@ -104,6 +144,131 @@ describe("run-codegen", () => {
             expect(result.generated.server).not.toContain('from "@lunora/server"');
             expect(result.generated.shard).not.toContain('from "@lunora/do"');
             expect(result.generated.api).not.toContain('from "@lunora/client"');
+        });
+
+        describe("local-first sync engine (shapes, mutators, collections)", () => {
+            const writeShapes = (): void => {
+                writeFileSync(
+                    join(workdir, "lunora", "shapes.ts"),
+                    `import { defineShape, v } from "@lunora/server";
+export const channelMessages = defineShape({
+    table: "messages",
+    args: { channelId: v.id("channels") },
+    columns: ["channelId", "text"],
+    where: (_ctx, args) => ({ channelId: args.channelId }),
+});
+`,
+                    "utf8",
+                );
+            };
+
+            const writeMutators = (): void => {
+                writeFileSync(
+                    join(workdir, "lunora", "mutators.ts"),
+                    `import { defineMutator, v } from "@lunora/server";
+export const sendMessage = defineMutator({
+    args: { channelId: v.id("channels"), text: v.string() },
+    server: async (_ctx, args) => ({ channelId: args.channelId, text: args.text }),
+    client: (_tx, _args) => {},
+});
+`,
+                    "utf8",
+                );
+            };
+
+            it("registers shapes into LUNORA_SHAPES and overrides resolveShape on the DO", () => {
+                expect.assertions(10);
+
+                writeShapes();
+
+                const result = runCodegen({ lint: false, projectRoot: workdir });
+
+                // functions.ts gains the shape registry, keyed by export name.
+                expect(result.generated.functions).toContain("export const LUNORA_SHAPES");
+                expect(result.generated.functions).toContain('"channelMessages":');
+                // The generated DO resolves shape subscriptions against the registry.
+                expect(result.generated.shard).toContain("LUNORA_SHAPES");
+                expect(result.generated.shard).toContain("protected override resolveShape");
+                expect(result.generated.shard).toContain("compileWhere");
+                // The cross-shard-join guard is imported + called against the compiled predicate.
+                expect(result.generated.shard).toContain("assertShapeShardable");
+                expect(result.generated.shard).toContain("assertShapeShardable(effectiveWhere, schema as unknown as SchemaLike, shape.table)");
+                // The shape predicate is AND-merged with the table's RLS read base-where:
+                // a module-scope registry is built from the function table, the helper is
+                // imported, and the resolver composes it before the shardability guard.
+                // eslint-disable-next-line no-secrets/no-secrets -- asserting on generated TS, not a credential
+                expect(result.generated.shard).toContain("const LUNORA_RLS_READ_REGISTRY = buildRlsReadRegistry(Object.values(LUNORA_FUNCTIONS));");
+                expect(result.generated.shard).toContain("buildRlsReadRegistry, composeShapeReadWhere");
+                // eslint-disable-next-line no-secrets/no-secrets -- asserting on generated TS, not a credential
+                expect(result.generated.shard).toContain("composeShapeReadWhere(LUNORA_RLS_READ_REGISTRY,");
+            });
+
+            it("registers mutators into the dispatch table + LUNORA_MUTATOR_PATHS and overrides isCustomMutator", () => {
+                expect.assertions(5);
+
+                writeMutators();
+
+                const result = runCodegen({ lint: false, projectRoot: workdir });
+
+                // Mutators register into the function dispatch table (transaction-wrapped),
+                // keyed by their file-scoped path, never leaking into the api surface.
+                expect(result.generated.functions).toContain('"mutators:sendMessage"');
+                expect(result.generated.functions).toContain("export const LUNORA_MUTATOR_PATHS");
+                expect(result.generated.api).not.toContain("sendMessage");
+                // The generated DO routes the push/watermark protocol through the override.
+                expect(result.generated.shard).toContain("LUNORA_MUTATOR_PATHS");
+                expect(result.generated.shard).toContain("protected override isCustomMutator");
+            });
+
+            it("emits _generated/collections.ts (one factory per shape) when @lunora/db is a dependency", () => {
+                expect.assertions(4);
+
+                writeShapes();
+                writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/db": "*" }, name: "db-app" }));
+
+                const result = runCodegen({ lint: false, projectRoot: workdir });
+
+                expect(result.generated.collections).toContain('import { lunoraCollectionOptions } from "@lunora/db/collections"');
+                expect(result.generated.collections).toContain('import type { LunoraClient } from "@lunora/client"');
+                expect(result.generated.collections).toContain("export const channelMessagesCollection");
+                expect(result.generated.collections).toContain('shape: { args, name: "channelMessages" }');
+            });
+
+            it("routes the collection client import through the umbrella but keeps @lunora/db scoped", () => {
+                expect.assertions(3);
+
+                writeShapes();
+                writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/db": "*", lunorash: "*" }, name: "umbrella-db-app" }));
+
+                const result = runCodegen({ lint: false, projectRoot: workdir });
+
+                // @lunora/client is in the umbrella base → remapped.
+                expect(result.generated.collections).toContain('import type { LunoraClient } from "lunorash/client"');
+                // @lunora/db is an opt-in add-on → stays scoped even under the umbrella.
+                expect(result.generated.collections).toContain('from "@lunora/db/collections"');
+                expect(result.generated.collections).not.toContain('from "lunorash/db');
+            });
+
+            it("does not emit collections.ts when shapes exist but @lunora/db is absent", () => {
+                expect.assertions(2);
+
+                writeShapes();
+
+                const result = runCodegen({ lint: false, projectRoot: workdir });
+
+                expect(result.generated.collections).toBe("");
+                expect(existsSync(join(workdir, "lunora", "_generated", "collections.ts"))).toBe(false);
+            });
+
+            it("leaves generated output byte-identical when neither shapes nor mutators are declared", () => {
+                expect.assertions(3);
+
+                const baseline = runCodegen({ lint: false, projectRoot: workdir }).generated;
+
+                expect(baseline.collections).toBe("");
+                expect(baseline.functions).not.toContain("LUNORA_SHAPES");
+                expect(baseline.functions).not.toContain("LUNORA_MUTATOR_PATHS");
+            });
         });
 
         it("wires ctx.ai end-to-end when a function reads ctx.ai", () => {
@@ -165,11 +330,71 @@ export const cached = query({ args: { key: v.string() }, handler: async (ctx, { 
 
             const result = runCodegen({ lint: false, projectRoot: workdir });
 
-            expect(result.generated.shard).toContain('import { createKv } from "@lunora/kv"');
+            expect(result.generated.shard).toContain('import { createKv } from "@lunora/bindings/kv"');
             expect(result.generated.shard).toContain("\n                kv,");
             // KV rides every ctx, so it must NOT be gated behind the action-only block.
             expect(result.generated.shard).not.toContain("ctx.kv = kv;");
-            expect(result.generated.server).toContain('readonly kv: import("@lunora/kv").Kv;');
+            expect(result.generated.server).toContain('readonly kv: import("@lunora/bindings/kv").Kv;');
+        });
+
+        it("wires ctx.access end-to-end (every ctx) when a query reads ctx.access", () => {
+            expect.assertions(5);
+
+            writeFileSync(
+                join(workdir, "lunora", "whoami.ts"),
+                `import { query } from "@lunora/server";
+export const whoAmI = query({ args: {}, handler: async (ctx) => ({ email: ctx.access.email, isOps: ctx.access.hasGroup("ops") }) });
+`,
+                "utf8",
+            );
+
+            const result = runCodegen({ lint: false, projectRoot: workdir });
+
+            expect(result.generated.shard).toContain('import { accessFacade } from "@lunora/cloudflare-access/context"');
+            expect(result.generated.shard).toContain("const access = accessFacade(identity, userId);");
+            expect(result.generated.shard).toContain("\n                access,");
+            // Access rides every ctx, so it must NOT be gated behind the action-only block.
+            expect(result.generated.shard).not.toContain("ctx.access = access;");
+            expect(result.generated.server).toContain('readonly access: import("@lunora/cloudflare-access/context").AccessFacade;');
+        });
+
+        it("does not wire ctx.access for a project that doesn't read it", () => {
+            expect.assertions(2);
+
+            const result = runCodegen({ lint: false, projectRoot: workdir });
+
+            expect(result.generated.shard).not.toContain("@lunora/cloudflare-access");
+            expect(result.generated.server).not.toContain("@lunora/cloudflare-access");
+        });
+
+        it("does not wire @lunora/flags for a project without a lunora/flags.ts", () => {
+            expect.assertions(2);
+
+            const result = runCodegen({ lint: false, projectRoot: workdir });
+
+            expect(result.generated.shard).not.toContain("@lunora/flags");
+            expect(result.generated.server).not.toContain("@lunora/flags");
+        });
+
+        it("wires ctx.flags end-to-end (every ctx) when the project declares lunora/flags.ts", () => {
+            expect.assertions(5);
+
+            writeFileSync(
+                join(workdir, "lunora", "flags.ts"),
+                `import { defineFlags } from "@lunora/flags";
+export default defineFlags({ provider: (env) => env.PROVIDER, identify: (auth) => auth.userId ?? undefined });
+`,
+                "utf8",
+            );
+
+            const result = runCodegen({ lint: false, projectRoot: workdir });
+
+            expect(result.generated.shard).toContain('import { createFlags } from "@lunora/flags"');
+            expect(result.generated.shard).toContain('import flagsConfig from "../flags.js"');
+            expect(result.generated.shard).toContain("\n                flags,");
+            // Flags ride every ctx, so they must NOT be gated behind the action-only block.
+            expect(result.generated.shard).not.toContain("ctx.flags = flags;");
+            expect(result.generated.server).toContain('readonly flags: import("@lunora/flags").LunoraFlags;');
         });
 
         it("wires ctx.sql (Hyperdrive) end-to-end onto the ActionCtx ONLY (value-level) when an action reads ctx.sql", () => {
@@ -193,6 +418,29 @@ export const ext = action({ args: { id: v.string() }, handler: async (ctx, { id 
 
             expect(baseCtxBody).not.toContain("\n                sql,");
             expect(result.generated.server).toContain('readonly sql: import("@lunora/hyperdrive").SqlClient;');
+        });
+
+        it("wires ctx.r2sql (R2 SQL) end-to-end onto the ActionCtx ONLY (value-level) when an action reads ctx.r2sql", () => {
+            expect.assertions(4);
+
+            writeFileSync(
+                join(workdir, "lunora", "analytics.ts"),
+                `import { action, v } from "@lunora/server";
+export const top = action({ args: { region: v.string() }, handler: async (ctx, { region }) => ctx.r2sql.from("s.orders").select("id").run() });
+`,
+                "utf8",
+            );
+
+            const result = runCodegen({ lint: false, projectRoot: workdir });
+
+            expect(result.generated.shard).toContain('import { createR2Sql } from "@lunora/bindings/r2sql";');
+            // Attached only inside the `if (isAction)` block — never spliced into the shared ctx literal.
+            expect(result.generated.shard).toContain("ctx.r2sql = r2sql;");
+
+            const baseCtxBody = result.generated.shard.slice(0, result.generated.shard.indexOf("const isAction ="));
+
+            expect(baseCtxBody).not.toContain("\n                r2sql,");
+            expect(result.generated.server).toContain('readonly r2sql: import("@lunora/bindings/r2sql").R2SqlClient;');
         });
 
         it("gates studioFeatures end-to-end: payments on (ctx read), crons drive scheduler, storage column drives storage, mail/vectors off", () => {
@@ -745,8 +993,8 @@ export default crons;
             expect(result.generated.shard).toContain("createShardCtxDb");
 
             // The fixture schema declares no vector indexes, so the shard must stay
-            // dependency-light and never reach for @lunora/vectors.
-            expect(result.generated.shard).not.toContain("@lunora/vectors");
+            // dependency-light and never reach for @lunora/bindings/vectors.
+            expect(result.generated.shard).not.toContain("@lunora/bindings/vectors");
             expect(result.generated.shard).not.toContain("createVectorSyncHook");
         });
 
@@ -1082,8 +1330,10 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             const output = emitShard({
                 schema: { tables: [], vectorIndexes: [] },
                 studioFeatures: {
+                    flags: false,
                     mail: false,
                     payments: true,
+                    queues: false,
                     scheduler: false,
                     storage: true,
                     vectors: false,
@@ -1106,6 +1356,45 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         });
     });
 
+    describe("emitShard — feature flags", () => {
+        it("emits no flag overrides when the app wires no flags", () => {
+            expect.assertions(3);
+
+            const output = emitShard({ schema: { tables: [], vectorIndexes: [] } });
+
+            expect(output).not.toContain("LUNORA_FLAG_KEYS");
+            expect(output).not.toContain("evaluateFlags");
+            // eslint-disable-next-line no-secrets/no-secrets -- the generated override's method name asserted absent, not a secret
+            expect(output).not.toContain("runFlagSubscriptionRead");
+        });
+
+        it("emits LUNORA_FLAG_KEYS plus the evaluateFlags + reactive read overrides when flags are wired", () => {
+            expect.assertions(8);
+
+            const output = emitShard({
+                flagKeys: [
+                    { key: "dark-mode", type: "boolean" },
+                    { key: "page-size", type: "number" },
+                ],
+                hasFlags: true,
+                schema: { tables: [], vectorIndexes: [] },
+            });
+
+            expect(output).toContain("const LUNORA_FLAG_KEYS: ReadonlyArray<{ key: string; type: ");
+            expect(output).toContain('"key": "dark-mode"');
+            expect(output).toContain("protected override async evaluateFlags(context?: Record<string, unknown>): Promise<FlagsResult> {");
+            expect(output).toContain("protected override runFlagSubscriptionRead(");
+            expect(output).toContain("FlagsResult");
+            // The per-type chain keeps the typed details.* calls sound.
+            expect(output).toContain("await flags.details.boolean(entry.key, false, evalContext)");
+            // Security: the public reactive channel must strip a client-supplied
+            // targetingKey so a subscriber can't read another user's flags.
+            expect(output).toContain("const { targetingKey: _clientTargetingKey, ...safeContext } = rawContext ?? {};");
+            // Robustness: identify is wrapped in a thunk so a throwing identify fails open.
+            expect(output).toContain("targetingKey: () => flagsConfig.identify?.(");
+        });
+    });
+
     describe("emitShard — workflows metadata", () => {
         it("emits the declared workflows into the workflowsMetadata() override", () => {
             expect.assertions(4);
@@ -1113,7 +1402,13 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             const output = emitShard({
                 schema: { tables: [], vectorIndexes: [] },
                 workflows: [
-                    { bindingName: "WORKFLOW_ORDER_PIPELINE", className: "OrderPipelineWorkflow", exportName: "orderPipeline", name: "order-pipeline" },
+                    {
+                        bindingName: "WORKFLOW_ORDER_PIPELINE",
+                        className: "OrderPipelineWorkflow",
+                        exportName: "orderPipeline",
+                        name: "order-pipeline",
+                        steps: [],
+                    },
                 ],
             });
 
@@ -1173,6 +1468,36 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("config.hyperdriveGlobal?.(env, { identity, userId }) ?? globalDbStub");
             expect(output).toContain("hyperdriveGlobal?: (env: Record<string, unknown>");
             expect(output).not.toContain("config.d1?.(env");
+        });
+
+        const settingsShape: ShapeIR = { exportName: "allSettings", filePath: "shapes", table: "settings" };
+
+        it("emits the global-shape poll override when a project has shapes AND a `.global()` table", () => {
+            expect.assertions(3);
+
+            const output = emitShard({ schema: globalSchema("d1"), shapes: [settingsShape] });
+
+            // resolveShape flags a `.global()`-table shape so the base serves it via the poll path.
+            expect(output).toContain('const isGlobal = (schema as unknown as SchemaLike).tables[shape.table]?.shardMode?.kind === "global"');
+            // The DO reads the global membership by draining the global backend's findMany.
+            expect(output).toContain("protected override async readGlobalShapeRows");
+            expect(output).toContain("await globalDb.findMany(resolved.table, { cursor, where: resolved.effectiveWhere })");
+        });
+
+        it("does not emit readGlobalShapeRows when the project has shapes but no `.global()` table", () => {
+            expect.assertions(1);
+
+            const output = emitShard({
+                schema: {
+                    tables: [
+                        { indexes: [], name: "messages", rankIndexes: [], relations: [], searchIndexes: [], shape: {}, shardMode: "root", vectorIndexes: [] },
+                    ],
+                    vectorIndexes: [],
+                },
+                shapes: [{ exportName: "msgs", filePath: "shapes", table: "messages" }],
+            });
+
+            expect(output).not.toContain("protected override async readGlobalShapeRows");
         });
     });
 
@@ -1342,7 +1667,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
     });
 
     describe("emitShard", () => {
-        it("wires @lunora/vectors auto-sync when the schema declares vector indexes", () => {
+        it("wires @lunora/bindings/vectors auto-sync when the schema declares vector indexes", () => {
             expect.assertions(7);
 
             const schema: SchemaIR = {
@@ -1364,7 +1689,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             const output = emitShard({ schema });
 
             // Vectors variant: pull the adapters + the Vectorize binding type.
-            expect(output).toContain('import { createContextVectors, createVectors, createVectorSyncHook } from "@lunora/vectors"');
+            expect(output).toContain('import { createContextVectors, createVectors, createVectorSyncHook } from "@lunora/bindings/vectors"');
             expect(output).toContain("VectorizeIndexLike");
             expect(output).toContain("WriteHook");
 
@@ -1375,7 +1700,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("vectors,");
         });
 
-        it("omits @lunora/vectors entirely when the schema declares no vectors", () => {
+        it("omits @lunora/bindings/vectors entirely when the schema declares no vectors", () => {
             expect.assertions(4);
 
             const schema: SchemaIR = {
@@ -1396,7 +1721,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const output = emitShard({ schema });
 
-            expect(output).not.toContain("@lunora/vectors");
+            expect(output).not.toContain("@lunora/bindings/vectors");
             expect(output).not.toContain("createVectorSyncHook");
             expect(output).not.toContain("onWrite");
             expect(output).toContain("export const createShardDO");
@@ -1438,7 +1763,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const output = emitShard({ hasKv: true, schema });
 
-            expect(output).toContain('import { createKv } from "@lunora/kv"');
+            expect(output).toContain('import { createKv } from "@lunora/bindings/kv"');
             expect(output).toContain("kv?: (env: Record<string, unknown>) => KVNamespaceLike;");
             expect(output).toContain("const kvStub: Kv");
             expect(output).toContain("createKv({ namespace: kvBinding as KVNamespaceLike })");
@@ -1454,7 +1779,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const output = emitShard({ hasAnalytics: true, schema });
 
-            expect(output).toContain('import { createAnalytics } from "@lunora/analytics"');
+            expect(output).toContain('import { createAnalytics } from "@lunora/bindings/analytics"');
             expect(output).toContain("analytics?: (env: Record<string, unknown>) => AnalyticsEngineDatasetLike;");
             expect(output).toContain("const analyticsStub: AnalyticsClient");
             // Positional binding arg — NOT an options object.
@@ -1470,7 +1795,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const output = emitShard({ hasImages: true, schema });
 
-            expect(output).toContain('import { createImages } from "@lunora/images"');
+            expect(output).toContain('import { createImages } from "@lunora/bindings/images"');
             expect(output).toContain("images?: (env: Record<string, unknown>) => ImagesBindingLike;");
             expect(output).toContain("const imagesStub: Images");
             expect(output).toContain("createImages({ binding: imagesBinding as ImagesBindingLike })");
@@ -1519,9 +1844,9 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const output = emitShard({ schema });
 
-            expect(output).not.toContain("@lunora/kv");
-            expect(output).not.toContain("@lunora/analytics");
-            expect(output).not.toContain("@lunora/images");
+            expect(output).not.toContain("@lunora/bindings/kv");
+            expect(output).not.toContain("@lunora/bindings/analytics");
+            expect(output).not.toContain("@lunora/bindings/images");
             expect(output).not.toContain("@lunora/hyperdrive");
             expect(output).not.toContain("@lunora/browser");
             expect(output).not.toContain("isAction");
@@ -1624,7 +1949,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
                     },
                 ],
                 hasAi: true,
-                workflows: [{ bindingName: "WORKFLOW_ORDERS", className: "OrdersWorkflow", exportName: "orders", name: "orders" }],
+                workflows: [{ bindingName: "WORKFLOW_ORDERS", className: "OrdersWorkflow", exportName: "orders", name: "orders", steps: [] }],
             });
 
             expect(server).toContain("readonly AI?: unknown;");
@@ -1640,10 +1965,10 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             const mutationCtx = ctxInterface(withKv, "MutationCtx");
             const actionCtx = ctxInterface(withKv, "ActionCtx");
 
-            expect(queryCtx).toContain('readonly kv: import("@lunora/kv").Kv;');
-            expect(mutationCtx).toContain('readonly kv: import("@lunora/kv").Kv;');
-            expect(actionCtx).toContain('readonly kv: import("@lunora/kv").Kv;');
-            expect(emitServer({})).not.toContain("@lunora/kv");
+            expect(queryCtx).toContain('readonly kv: import("@lunora/bindings/kv").Kv;');
+            expect(mutationCtx).toContain('readonly kv: import("@lunora/bindings/kv").Kv;');
+            expect(actionCtx).toContain('readonly kv: import("@lunora/bindings/kv").Kv;');
+            expect(emitServer({})).not.toContain("@lunora/bindings/kv");
         });
 
         it("wires ctx.analytics onto EVERY ctx (write-only fire-and-forget side effect)", () => {
@@ -1651,10 +1976,10 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const withAnalytics = emitServer({ hasAnalytics: true });
 
-            expect(ctxInterface(withAnalytics, "QueryCtx")).toContain('readonly analytics: import("@lunora/analytics").AnalyticsClient;');
-            expect(ctxInterface(withAnalytics, "MutationCtx")).toContain('readonly analytics: import("@lunora/analytics").AnalyticsClient;');
-            expect(ctxInterface(withAnalytics, "ActionCtx")).toContain('readonly analytics: import("@lunora/analytics").AnalyticsClient;');
-            expect(emitServer({})).not.toContain("@lunora/analytics");
+            expect(ctxInterface(withAnalytics, "QueryCtx")).toContain('readonly analytics: import("@lunora/bindings/analytics").AnalyticsClient;');
+            expect(ctxInterface(withAnalytics, "MutationCtx")).toContain('readonly analytics: import("@lunora/bindings/analytics").AnalyticsClient;');
+            expect(ctxInterface(withAnalytics, "ActionCtx")).toContain('readonly analytics: import("@lunora/bindings/analytics").AnalyticsClient;');
+            expect(emitServer({})).not.toContain("@lunora/bindings/analytics");
         });
 
         it("wires ctx.sql (Hyperdrive) onto ActionCtx ONLY — never query/mutation (determinism)", () => {
@@ -1684,10 +2009,10 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const withImages = emitServer({ hasImages: true });
 
-            expect(ctxInterface(withImages, "ActionCtx")).toContain('readonly images: import("@lunora/images").Images;');
+            expect(ctxInterface(withImages, "ActionCtx")).toContain('readonly images: import("@lunora/bindings/images").Images;');
             expect(ctxInterface(withImages, "QueryCtx")).not.toContain("readonly images:");
             expect(ctxInterface(withImages, "MutationCtx")).not.toContain("readonly images:");
-            expect(emitServer({})).not.toContain("@lunora/images");
+            expect(emitServer({})).not.toContain("@lunora/bindings/images");
         });
 
         it("wires ctx.pipelines onto ActionCtx ONLY — never query/mutation", () => {
@@ -1695,10 +2020,47 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             const withPipelines = emitServer({ hasPipelines: true });
 
-            expect(ctxInterface(withPipelines, "ActionCtx")).toContain('readonly pipelines: import("@lunora/pipelines").PipelineClient;');
+            expect(ctxInterface(withPipelines, "ActionCtx")).toContain('readonly pipelines: import("@lunora/bindings/pipelines").PipelineClient;');
             expect(ctxInterface(withPipelines, "QueryCtx")).not.toContain("readonly pipelines:");
             expect(ctxInterface(withPipelines, "MutationCtx")).not.toContain("readonly pipelines:");
-            expect(emitServer({})).not.toContain("@lunora/pipelines");
+            expect(emitServer({})).not.toContain("PipelineClient");
+        });
+
+        it("wires ctx.queues producers onto Mutation + Action ctx — never query — and the runtime specs into the shard", () => {
+            expect.assertions(7);
+
+            const queues = [{ bindingName: "QUEUE_EMAIL", exportName: "emailQueue", mode: "push" as const, name: "email-queue", tuning: {} }];
+            const withQueues = emitServer({ queues });
+
+            // The typed producer lands on Mutation + Action (enqueue is a side effect), never the deterministic Query ctx.
+            expect(withQueues).toContain("export interface LunoraQueues");
+            expect(withQueues).toContain("readonly emailQueue: QueueProducer<QueueBodyOf<typeof lunoraQueueDefinitions.emailQueue>>;");
+            expect(ctxInterface(withQueues, "MutationCtx")).toContain("readonly queues: LunoraQueues;");
+            expect(ctxInterface(withQueues, "ActionCtx")).toContain("readonly queues: LunoraQueues;");
+            expect(ctxInterface(withQueues, "QueryCtx")).not.toContain("readonly queues:");
+
+            // The shard resolves producers from env via the codegen-emitted specs.
+            const shard = emitShard({ queues, schema: { tables: [], vectorIndexes: [] } });
+
+            expect(shard).toContain("createQueueContext(env, LUNORA_QUEUES)");
+            expect(shard).toContain('{ binding: "QUEUE_EMAIL", exportName: "emailQueue", name: "email-queue" }');
+        });
+
+        it("emits the queues studio metadata constant + override when queues are declared, and omits both otherwise", () => {
+            expect.assertions(5);
+
+            const queues = [
+                { bindingName: "QUEUE_EMAIL", exportName: "emailQueue", mode: "pull" as const, name: "email-queue", tuning: { deadLetterQueue: "email-dlq" } },
+            ];
+            const shard = emitShard({ queues, schema: { tables: [], vectorIndexes: [] } });
+
+            expect(shard).toContain("const LUNORA_QUEUES_INFO: QueuesResult = {");
+            expect(shard).toContain("protected override queuesMetadata(): QueuesResult {");
+            expect(shard).toContain('"mode": "pull"');
+            expect(shard).toContain('"deadLetterQueue": "email-dlq"');
+
+            // A queue-free app stays byte-identical: no metadata constant/override.
+            expect(emitShard({ schema: { tables: [], vectorIndexes: [] } })).not.toContain("LUNORA_QUEUES_INFO");
         });
 
         it("binds every table facade through the shard ctx-db (which routes `.global()` ops to D1)", () => {

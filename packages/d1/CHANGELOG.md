@@ -1,0 +1,148 @@
+## @lunora/d1 [1.0.0-alpha.13](https://github.com/anolilab/lunora/compare/%40lunora%2Fd1%401.0.0-alpha.12...%40lunora%2Fd1%401.0.0-alpha.13) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.13
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.13
+
+## @lunora/d1 [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/%40lunora%2Fd1%401.0.0-alpha.11...%40lunora%2Fd1%401.0.0-alpha.12) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.12
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.12
+
+## @lunora/d1 [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/%40lunora%2Fd1%401.0.0-alpha.10...%40lunora%2Fd1%401.0.0-alpha.11) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.11
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.11
+
+## @lunora/d1 [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/%40lunora%2Fd1%401.0.0-alpha.9...%40lunora%2Fd1%401.0.0-alpha.10) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.10
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.10
+
+## @lunora/d1 [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/%40lunora%2Fd1%401.0.0-alpha.8...%40lunora%2Fd1%401.0.0-alpha.9) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.9
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.9
+
+## @lunora/d1 [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/%40lunora%2Fd1%401.0.0-alpha.7...%40lunora%2Fd1%401.0.0-alpha.8) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.8
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.8
+
+## @lunora/d1 [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.6...@lunora/d1@1.0.0-alpha.7) (2026-06-28)
+
+### Documentation
+
+* fix package doc bugs and dead cross-links ([205d74c](https://github.com/anolilab/lunora/commit/205d74c3b730e201e822141191b45015f303336b))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.7
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.7
+
+## @lunora/d1 [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.5...@lunora/d1@1.0.0-alpha.6) (2026-06-27)
+
+### Features
+
+* **queue:** add queues, pipelines, secrets bindings + studio queues page ([#30](https://github.com/anolilab/lunora/issues/30)) ([131460c](https://github.com/anolilab/lunora/commit/131460c5826f2ef600fa0ef81248ede91835dd0c)), closes [#29](https://github.com/anolilab/lunora/issues/29) [#31](https://github.com/anolilab/lunora/issues/31) [visulima#714](https://github.com/visulima/visulima/issues/714)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.6
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.6
+
+## @lunora/d1 [1.0.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.4...@lunora/d1@1.0.0-alpha.5) (2026-06-27)
+
+### Features
+
+* extending db  ([#32](https://github.com/anolilab/lunora/issues/32)) ([6b77a16](https://github.com/anolilab/lunora/commit/6b77a16996e6aa59c19c801c3ea18004deccd6dc))
+
+### Miscellaneous Chores
+
+* update our og pacakge image ([63e6811](https://github.com/anolilab/lunora/commit/63e6811e2dfb94bc2cc38c05292b527e884660b5))
+
+### Tests
+
+* **do:** split write-throughput + relation-predicates benches for CodSpeed ([#28](https://github.com/anolilab/lunora/issues/28)) ([b14031e](https://github.com/anolilab/lunora/commit/b14031e34ca0b17193eeba7061cce34841fd514b))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.5
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.5
+
+## @lunora/d1 [1.0.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.3...@lunora/d1@1.0.0-alpha.4) (2026-06-24)
+
+### Features
+
+* **r2sql:** typed R2 SQL client with window functions, DISTINCT and set ops ([#26](https://github.com/anolilab/lunora/issues/26)) ([fe9546b](https://github.com/anolilab/lunora/commit/fe9546bb3473875d47939bf93e6fbb81084a07aa))
+
+### Miscellaneous Chores
+
+* **deps:** wire fallow into every package ([896a81d](https://github.com/anolilab/lunora/commit/896a81d39a064293234bba3b734cde1036e81a67))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.4
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.4
+
+## @lunora/d1 [1.0.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.2...@lunora/d1@1.0.0-alpha.3) (2026-06-22)
+
+### Bug Fixes
+
+* **bench:** seed remaining CodSpeed benches in beforeAll ([0fde66b](https://github.com/anolilab/lunora/commit/0fde66b509a99d09d90c6141e01c12c55ac8f5de))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.3
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.3
+
+## @lunora/d1 [1.0.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.1...@lunora/d1@1.0.0-alpha.2) (2026-06-22)
+
+### Bug Fixes
+
+* **bench:** seed CodSpeed benches in beforeAll, not top-level await ([3964f8a](https://github.com/anolilab/lunora/commit/3964f8aa241e4fac0a24236d693647144f0ea825))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.2
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.2
+
+## @lunora/d1 1.0.0-alpha.1 (2026-06-21)
+
+### Features
+
+* publish all packages publicly for the initial alpha release ([91781b4](https://github.com/anolilab/lunora/commit/91781b485bf7a9891805c6851fe393de5f87ef40))
+
+### Miscellaneous Chores
+
+* lunora start ([786b573](https://github.com/anolilab/lunora/commit/786b5735d986bca4df64ccf642273a085bf7d574))
+* normalize package.json key order ([d7a25f0](https://github.com/anolilab/lunora/commit/d7a25f00e0f665dd113ad17e98081b9bd69a1989))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.1
+* **@lunora/sql-store:** upgraded to 1.0.0-alpha.1

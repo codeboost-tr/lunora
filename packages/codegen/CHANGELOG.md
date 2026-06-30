@@ -1,0 +1,210 @@
+## @lunora/codegen [1.0.0-alpha.19](https://github.com/anolilab/lunora/compare/%40lunora%2Fcodegen%401.0.0-alpha.18...%40lunora%2Fcodegen%401.0.0-alpha.19) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.9
+* **@lunora/workflow:** upgraded to 1.0.0-alpha.4
+* **@lunora/do:** upgraded to 1.0.0-alpha.12
+
+## @lunora/codegen [1.0.0-alpha.18](https://github.com/anolilab/lunora/compare/%40lunora%2Fcodegen%401.0.0-alpha.17...%40lunora%2Fcodegen%401.0.0-alpha.18) (2026-06-30)
+
+## @lunora/codegen [1.0.0-alpha.17](https://github.com/anolilab/lunora/compare/%40lunora%2Fcodegen%401.0.0-alpha.16...%40lunora%2Fcodegen%401.0.0-alpha.17) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.8
+* **@lunora/do:** upgraded to 1.0.0-alpha.9
+* **@lunora/server:** upgraded to 1.0.0-alpha.7
+
+## @lunora/codegen [1.0.0-alpha.16](https://github.com/anolilab/lunora/compare/%40lunora%2Fcodegen%401.0.0-alpha.15...%40lunora%2Fcodegen%401.0.0-alpha.16) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/container:** upgraded to 1.0.0-alpha.5
+
+## @lunora/codegen [1.0.0-alpha.15](https://github.com/anolilab/lunora/compare/%40lunora%2Fcodegen%401.0.0-alpha.14...%40lunora%2Fcodegen%401.0.0-alpha.15) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.8
+
+## @lunora/codegen [1.0.0-alpha.14](https://github.com/anolilab/lunora/compare/%40lunora%2Fcodegen%401.0.0-alpha.13...%40lunora%2Fcodegen%401.0.0-alpha.14) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.7
+* **@lunora/server:** upgraded to 1.0.0-alpha.6
+
+## @lunora/codegen [1.0.0-alpha.13](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.12...@lunora/codegen@1.0.0-alpha.13) (2026-06-28)
+
+### Features
+
+* **vite:** error-overlay solution finders ([#42](https://github.com/anolilab/lunora/issues/42)) ([33097e2](https://github.com/anolilab/lunora/commit/33097e2d5638b3e924c506eb5e161e9a20ea6f6f))
+
+## @lunora/codegen [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.11...@lunora/codegen@1.0.0-alpha.12) (2026-06-28)
+
+### Features
+
+* **container:** close Cloudflare Container feature gaps ([#36](https://github.com/anolilab/lunora/issues/36)) ([0246176](https://github.com/anolilab/lunora/commit/02461764873b47d51fb55dbd12bc784bcf9dad42)), closes [28/#178](https://github.com/28/lunora/issues/178) [cloudflare/containers#30](https://github.com/cloudflare/containers/issues/30) [cloudflare/containers#147](https://github.com/cloudflare/containers/issues/147) [cloudflare/containers#147](https://github.com/cloudflare/containers/issues/147) [cloudflare/containers#135](https://github.com/cloudflare/containers/issues/135)
+
+### Documentation
+
+* fix package doc bugs and dead cross-links ([205d74c](https://github.com/anolilab/lunora/commit/205d74c3b730e201e822141191b45015f303336b))
+
+
+### Dependencies
+
+* **@lunora/container:** upgraded to 1.0.0-alpha.4
+
+## @lunora/codegen [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.10...@lunora/codegen@1.0.0-alpha.11) (2026-06-27)
+
+### Features
+
+* **queue:** add queues, pipelines, secrets bindings + studio queues page ([#30](https://github.com/anolilab/lunora/issues/30)) ([131460c](https://github.com/anolilab/lunora/commit/131460c5826f2ef600fa0ef81248ede91835dd0c)), closes [#29](https://github.com/anolilab/lunora/issues/29) [#31](https://github.com/anolilab/lunora/issues/31) [visulima#714](https://github.com/visulima/visulima/issues/714)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.6
+* **@lunora/container:** upgraded to 1.0.0-alpha.3
+* **@lunora/queue:** upgraded to 1.0.0-alpha.1
+* **@lunora/scheduler:** upgraded to 1.0.0-alpha.3
+* **@lunora/values:** upgraded to 1.0.0-alpha.3
+* **@lunora/workflow:** upgraded to 1.0.0-alpha.3
+* **@lunora/do:** upgraded to 1.0.0-alpha.6
+* **@lunora/server:** upgraded to 1.0.0-alpha.5
+
+## @lunora/codegen [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.9...@lunora/codegen@1.0.0-alpha.10) (2026-06-27)
+
+### Features
+
+* **server:** pin durable objects to a data-residency jurisdiction ([#29](https://github.com/anolilab/lunora/issues/29)) ([0fcdc94](https://github.com/anolilab/lunora/commit/0fcdc94a836ea1b54a0eba78b6926de52aa3a767))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.5
+* **@lunora/container:** upgraded to 1.0.0-alpha.2
+* **@lunora/scheduler:** upgraded to 1.0.0-alpha.2
+* **@lunora/server:** upgraded to 1.0.0-alpha.4
+
+## @lunora/codegen [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.8...@lunora/codegen@1.0.0-alpha.9) (2026-06-27)
+
+### Features
+
+* extending db  ([#32](https://github.com/anolilab/lunora/issues/32)) ([6b77a16](https://github.com/anolilab/lunora/commit/6b77a16996e6aa59c19c801c3ea18004deccd6dc))
+
+### Performance Improvements
+
+* **runtime:** skip route lookup when no custom routes ([#33](https://github.com/anolilab/lunora/issues/33)) ([e829b9b](https://github.com/anolilab/lunora/commit/e829b9b7d2a5c8a9f533f91706cdae8dd75b564d))
+
+### Miscellaneous Chores
+
+* update our og pacakge image ([63e6811](https://github.com/anolilab/lunora/commit/63e6811e2dfb94bc2cc38c05292b527e884660b5))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.4
+* **@lunora/values:** upgraded to 1.0.0-alpha.2
+* **@lunora/workflow:** upgraded to 1.0.0-alpha.2
+* **@lunora/do:** upgraded to 1.0.0-alpha.5
+* **@lunora/server:** upgraded to 1.0.0-alpha.3
+
+## @lunora/codegen [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.7...@lunora/codegen@1.0.0-alpha.8) (2026-06-26)
+
+### Bug Fixes
+
+* **codegen:** pinpoint cron and migration errors to file:line ([7afadd3](https://github.com/anolilab/lunora/commit/7afadd3afce300df091aaf0d0a155a1d2ce4b8ac))
+
+### Performance Improvements
+
+* **codegen:** add opt-in codegen timing instrumentation ([9443e7f](https://github.com/anolilab/lunora/commit/9443e7f642f2081c086626e64a4f754ed8f65e19))
+
+## @lunora/codegen [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.6...@lunora/codegen@1.0.0-alpha.7) (2026-06-25)
+
+### Bug Fixes
+
+* **codegen:** resolve const table names in insert discovery ([37c97e7](https://github.com/anolilab/lunora/commit/37c97e71e1787a398a709a0ed5790ced05e00e62))
+
+## @lunora/codegen [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.5...@lunora/codegen@1.0.0-alpha.6) (2026-06-25)
+
+### Features
+
+* **codegen:** resolve node_modules schema extensions ([3b8d7e9](https://github.com/anolilab/lunora/commit/3b8d7e9b42b9778b64291e795c2f8e943d57fbab))
+
+## @lunora/codegen [1.0.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.4...@lunora/codegen@1.0.0-alpha.5) (2026-06-25)
+
+### Features
+
+* **codegen:** resolve definePlugin schema extensions ([63414fc](https://github.com/anolilab/lunora/commit/63414fcc288eedada05cf72d74e2fe12c157b9db))
+
+## @lunora/codegen [1.0.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.3...@lunora/codegen@1.0.0-alpha.4) (2026-06-25)
+
+### Features
+
+* **codegen:** emit deterministic ctx.now ([9e190cf](https://github.com/anolilab/lunora/commit/9e190cf0dc10bfa0785421bcc45fe32653f0388b))
+
+### Bug Fixes
+
+* **codegen:** detect aliased rate-limit .use() ([7c9e0de](https://github.com/anolilab/lunora/commit/7c9e0ded8686fbbfc46fa245cef1732b37404779))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.3
+* **@lunora/server:** upgraded to 1.0.0-alpha.2
+
+## @lunora/codegen [1.0.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.2...@lunora/codegen@1.0.0-alpha.3) (2026-06-24)
+
+### Features
+
+* **r2sql:** typed R2 SQL client with window functions, DISTINCT and set ops ([#26](https://github.com/anolilab/lunora/issues/26)) ([fe9546b](https://github.com/anolilab/lunora/commit/fe9546bb3473875d47939bf93e6fbb81084a07aa))
+
+### Miscellaneous Chores
+
+* **deps:** wire fallow into every package ([896a81d](https://github.com/anolilab/lunora/commit/896a81d39a064293234bba3b734cde1036e81a67))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.2
+* **@lunora/do:** upgraded to 1.0.0-alpha.4
+
+## @lunora/codegen [1.0.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.1...@lunora/codegen@1.0.0-alpha.2) (2026-06-22)
+
+### Bug Fixes
+
+* **bench:** seed CodSpeed benches in beforeAll, not top-level await ([3964f8a](https://github.com/anolilab/lunora/commit/3964f8aa241e4fac0a24236d693647144f0ea825))
+
+
+### Dependencies
+
+* **@lunora/do:** upgraded to 1.0.0-alpha.2
+
+## @lunora/codegen 1.0.0-alpha.1 (2026-06-21)
+
+### Features
+
+* publish all packages publicly for the initial alpha release ([91781b4](https://github.com/anolilab/lunora/commit/91781b485bf7a9891805c6851fe393de5f87ef40))
+
+### Miscellaneous Chores
+
+* lunora start ([786b573](https://github.com/anolilab/lunora/commit/786b5735d986bca4df64ccf642273a085bf7d574))
+* normalize package.json key order ([d7a25f0](https://github.com/anolilab/lunora/commit/d7a25f00e0f665dd113ad17e98081b9bd69a1989))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.1
+* **@lunora/container:** upgraded to 1.0.0-alpha.1
+* **@lunora/scheduler:** upgraded to 1.0.0-alpha.1
+* **@lunora/values:** upgraded to 1.0.0-alpha.1
+* **@lunora/workflow:** upgraded to 1.0.0-alpha.1
+* **@lunora/do:** upgraded to 1.0.0-alpha.1
+* **@lunora/server:** upgraded to 1.0.0-alpha.1

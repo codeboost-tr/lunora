@@ -72,9 +72,9 @@ const { object } = await generateObject({
 });
 ```
 
-## RAG with `@lunora/vectors`
+## RAG with `@lunora/bindings/vectors`
 
-Embed with the AI SDK, store and search with [`@lunora/vectors`](/docs/packages/vectors):
+Embed with the AI SDK, store and search with [`@lunora/bindings/vectors`](/docs/packages/bindings):
 
 ```ts
 import { embed } from "@lunora/ai";
@@ -104,5 +104,5 @@ surfaced through the AI SDK provider.
 
 ## See also
 
-- [@lunora/server](/docs/packages/server)
-- [Realtime](/docs/concepts/realtime)
+- [@lunora/server](/docs/packages/server) — the function primitives whose `ctx.ai` this package backs
+- [@lunora/bindings](/docs/packages/bindings) — pair `embed` with `ctx.vectors` (Vectorize) for RAG

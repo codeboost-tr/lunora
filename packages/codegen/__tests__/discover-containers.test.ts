@@ -198,12 +198,13 @@ describe("emit (containers)", () => {
     };
 
     it("emitContainers renders one thin DO class per definition", () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const content = emitContainers(discover());
 
-        expect(content).toContain('import LunoraContainer from "@lunora/container/do";');
+        expect(content).toContain('import { LunoraContainer } from "@lunora/container/do";');
         expect(content).toContain('import { transcoder } from "../containers.js";');
+        expect(content).toContain('export { ContainerProxy } from "@lunora/container/do";');
         expect(content).toContain("export class TranscoderContainer extends LunoraContainer {");
         expect(content).toContain('super(ctx, env, transcoder, "transcoder");');
         expect(content).toContain("Re-export them from your worker entry");
@@ -213,6 +214,18 @@ describe("emit (containers)", () => {
         expect.assertions(1);
 
         expect(emitContainers([])).toBe("");
+    });
+
+    it("emitContainers passes the schema jurisdiction to the base class when declared", () => {
+        expect.assertions(1);
+
+        expect(emitContainers(discover(), "us")).toContain('super(ctx, env, transcoder, "transcoder", "us");');
+    });
+
+    it("emitContainers omits the jurisdiction arg when undeclared (unchanged output)", () => {
+        expect.assertions(1);
+
+        expect(emitContainers(discover())).toContain('super(ctx, env, transcoder, "transcoder");');
     });
 
     it("emitServer types ctx.containers on ActionCtx only when containers exist", () => {
@@ -242,5 +255,13 @@ describe("emit (containers)", () => {
         expect.assertions(1);
 
         expect(emitShard({ schema: EMPTY_SCHEMA })).not.toContain("LUNORA_CONTAINERS");
+    });
+
+    it("emitShard pins ctx.containers to the schema jurisdiction when declared", () => {
+        expect.assertions(1);
+
+        const shard = emitShard({ schema: { ...EMPTY_SCHEMA, jurisdiction: "us" }, containers: discover() });
+
+        expect(shard).toContain('const containers = createContainerContext(env, LUNORA_CONTAINERS, "us");');
     });
 });

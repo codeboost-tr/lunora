@@ -1,0 +1,167 @@
+## @lunora/studio [1.0.0-alpha.18](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.17...%40lunora%2Fstudio%401.0.0-alpha.18) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.9
+* **@lunora/react:** upgraded to 1.0.0-alpha.11
+
+## @lunora/studio [1.0.0-alpha.17](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.16...%40lunora%2Fstudio%401.0.0-alpha.17) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.9
+* **@lunora/client:** upgraded to 1.0.0-alpha.8
+* **@lunora/react:** upgraded to 1.0.0-alpha.10
+
+## @lunora/studio [1.0.0-alpha.16](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.15...%40lunora%2Fstudio%401.0.0-alpha.16) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.7
+* **@lunora/react:** upgraded to 1.0.0-alpha.9
+
+## @lunora/studio [1.0.0-alpha.15](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.14...%40lunora%2Fstudio%401.0.0-alpha.15) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.6
+* **@lunora/react:** upgraded to 1.0.0-alpha.8
+
+## @lunora/studio [1.0.0-alpha.14](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.13...%40lunora%2Fstudio%401.0.0-alpha.14) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.8
+* **@lunora/client:** upgraded to 1.0.0-alpha.5
+* **@lunora/react:** upgraded to 1.0.0-alpha.7
+
+## @lunora/studio [1.0.0-alpha.13](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.12...%40lunora%2Fstudio%401.0.0-alpha.13) (2026-06-29)
+
+## @lunora/studio [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.11...%40lunora%2Fstudio%401.0.0-alpha.12) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/react:** upgraded to 1.0.0-alpha.6
+
+## @lunora/studio [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.10...%40lunora%2Fstudio%401.0.0-alpha.11) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.4
+* **@lunora/react:** upgraded to 1.0.0-alpha.5
+
+## @lunora/studio [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/%40lunora%2Fstudio%401.0.0-alpha.9...%40lunora%2Fstudio%401.0.0-alpha.10) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.7
+* **@lunora/mail:** upgraded to 1.0.0-alpha.4
+
+## @lunora/studio [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.8...@lunora/studio@1.0.0-alpha.9) (2026-06-28)
+
+### Bug Fixes
+
+* **studio:** stop infinite render loops in admin panels ([#43](https://github.com/anolilab/lunora/issues/43)) ([f87b3b9](https://github.com/anolilab/lunora/commit/f87b3b9e34efc654870acde49b0ba460c2a5514d))
+
+## @lunora/studio [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.7...@lunora/studio@1.0.0-alpha.8) (2026-06-27)
+
+### Features
+
+* **queue:** add queues, pipelines, secrets bindings + studio queues page ([#30](https://github.com/anolilab/lunora/issues/30)) ([131460c](https://github.com/anolilab/lunora/commit/131460c5826f2ef600fa0ef81248ede91835dd0c)), closes [#29](https://github.com/anolilab/lunora/issues/29) [#31](https://github.com/anolilab/lunora/issues/31) [visulima#714](https://github.com/visulima/visulima/issues/714)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.6
+* **@lunora/bindings:** upgraded to 1.0.0-alpha.1
+* **@lunora/client:** upgraded to 1.0.0-alpha.3
+* **@lunora/react:** upgraded to 1.0.0-alpha.4
+* **@lunora/mail:** upgraded to 1.0.0-alpha.3
+
+## @lunora/studio [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.6...@lunora/studio@1.0.0-alpha.7) (2026-06-27)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.5
+* **@lunora/mail:** upgraded to 1.0.0-alpha.2
+
+## @lunora/studio [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.5...@lunora/studio@1.0.0-alpha.6) (2026-06-27)
+
+### Miscellaneous Chores
+
+* update our og pacakge image ([63e6811](https://github.com/anolilab/lunora/commit/63e6811e2dfb94bc2cc38c05292b527e884660b5))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.4
+
+## @lunora/studio [1.0.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.4...@lunora/studio@1.0.0-alpha.5) (2026-06-25)
+
+### Features
+
+* **studio:** gate the studio behind a token login ([9901b86](https://github.com/anolilab/lunora/commit/9901b863dcb4f051c3e7733354a82e75f14d6fa0))
+
+## @lunora/studio [1.0.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.3...@lunora/studio@1.0.0-alpha.4) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.3
+
+## @lunora/studio [1.0.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.2...@lunora/studio@1.0.0-alpha.3) (2026-06-24)
+
+### Miscellaneous Chores
+
+* **deps:** wire fallow into every package ([896a81d](https://github.com/anolilab/lunora/commit/896a81d39a064293234bba3b734cde1036e81a67))
+
+### Code Refactoring
+
+* remove dead code flagged by fallow ([be57eca](https://github.com/anolilab/lunora/commit/be57ecaf4d6f3bc95d7b1a5876305dfb2af80e45))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.2
+* **@lunora/client:** upgraded to 1.0.0-alpha.2
+* **@lunora/react:** upgraded to 1.0.0-alpha.3
+
+## @lunora/studio [1.0.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.1...@lunora/studio@1.0.0-alpha.2) (2026-06-22)
+
+
+### Dependencies
+
+* **@lunora/react:** upgraded to 1.0.0-alpha.2
+
+## @lunora/studio 1.0.0-alpha.1 (2026-06-21)
+
+### Features
+
+* publish all packages publicly for the initial alpha release ([91781b4](https://github.com/anolilab/lunora/commit/91781b485bf7a9891805c6851fe393de5f87ef40))
+
+### Miscellaneous Chores
+
+* lunora start ([786b573](https://github.com/anolilab/lunora/commit/786b5735d986bca4df64ccf642273a085bf7d574))
+* normalize package.json key order ([d7a25f0](https://github.com/anolilab/lunora/commit/d7a25f00e0f665dd113ad17e98081b9bd69a1989))
+
+### Tests
+
+* **studio:** mark column-name fixtures as non-secrets ([daefee2](https://github.com/anolilab/lunora/commit/daefee2df1ba206be10c866bfd2207eecf298c2f))
+
+
+### Dependencies
+
+* **@lunora/advisor:** upgraded to 1.0.0-alpha.1
+* **@lunora/analytics:** upgraded to 1.0.0-alpha.1
+* **@lunora/client:** upgraded to 1.0.0-alpha.1
+* **@lunora/react:** upgraded to 1.0.0-alpha.1
+* **@lunora/mail:** upgraded to 1.0.0-alpha.1

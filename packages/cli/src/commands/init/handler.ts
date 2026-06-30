@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
 
-import { isInteractive, promptMultiSelect, promptSelect } from "@lunora/config";
+import { BADGES, isInteractive } from "@lunora/config";
 import { walkSync } from "@visulima/fs";
-import { dirname, join, relative, resolve } from "@visulima/path";
+import { basename, dirname, join, relative, resolve } from "@visulima/path";
 import { downloadTemplate } from "giget";
+import { applyEdits, modify } from "jsonc-parser";
 
 import type { CiProvider } from "../../util/ci-workflow";
 import { isCiProvider, scaffoldCiWorkflow } from "../../util/ci-workflow";
@@ -13,17 +13,63 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import type { DetectedFramework, FrameworkDetection } from "../../util/detect-framework";
 import { detectFramework } from "../../util/detect-framework";
+import type { PackageManager, PackageManagerProbe } from "../../util/detect-package-manager";
+import { detectInstalledManagers, installArgsFor } from "../../util/detect-package-manager";
 import type { Logger } from "../../util/logger";
 import { patchViteConfig } from "../../util/patch-vite-config";
+import { PromptCancelledError } from "../../util/prompt-cancelled";
+import { resolveDistTag, resolveSourceRef, resolveTagVersions } from "../../util/source-ref";
+import type { Spawner } from "../../util/spawn";
+import { defaultSpawner } from "../../util/spawn";
+import type { NextStep } from "../../util/tui-prompts";
+import {
+    tuiConfirm,
+    tuiHeadline,
+    tuiInfo,
+    tuiMoonrise,
+    tuiMultiSelect,
+    tuiNextSteps,
+    tuiSelect,
+    tuiTasks,
+    tuiText,
+    withTuiBadgeProgress,
+    withTuiSpinner,
+} from "../../util/tui-prompts";
 import type { FeatureItem } from "../add/features";
 import { runAddCommand } from "../registry";
+import describeDownloadFailure from "./download-failure";
+import { emitMascot, emitStep } from "./flow";
 import type { InitOptions } from "./index";
-import type { OfferDeps } from "./offer-extras";
-import { offerRegistryExtras } from "./offer-extras";
+import type { FeatureApply, OfferDeps } from "./offer-extras";
+import { offerRegistryExtras, parseFeatureList } from "./offer-extras";
+import type { OverlayFramework } from "./overlay/adapters";
+import { ADAPTERS, isOverlayFramework } from "./overlay/adapters";
+import { applyLunoraOverlay } from "./overlay/apply";
+import generateProjectName from "./project-name";
+import { verifyRemoteTemplate } from "./verify";
 
-type Template = "astro" | "next" | "nuxt" | "standalone" | "sveltekit" | "tanstack-start-react" | "tanstack-start-solid" | "vite";
+/** Lunar-mission copy for the flow. Kept here so the tui and pail paths read identically. */
+const COPY = {
+    extras: "Let's finish setting up your app.",
+    framework: "Which framework should we launch?",
+    git: "Initialize a new git repository? (optional)",
+    install: "Install dependencies now?",
+    name: "Where should we land your project?",
+    nextHeader: "Liftoff confirmed — explore your project!",
+    packageManager: "Which package manager?",
+} as const;
+
+type Template = "analog" | "astro" | "next" | "nuxt" | "react-router" | "standalone" | "sveltekit" | "tanstack-start-react" | "tanstack-start-solid";
 
 interface InitCommandOptions {
+    /**
+     * Add features non-interactively after scaffolding (the `--add` flag): a
+     * comma-separated list of `auth | email | storage | ratelimit | crons |
+     * presence | backup`. Bypasses the interactive multi-select and sub-prompts —
+     * each named feature is applied with its shipped defaults.
+     */
+    add?: string;
+
     /**
      * When true, accept `--source` values that don't start with `gh:` /
      * `github:` / `https://` or that contain `..`. Defaults to false; the CLI
@@ -35,6 +81,13 @@ interface InitCommandOptions {
     ci?: CiProvider;
 
     cwd?: string;
+
+    /**
+     * Walk the whole flow — prompts, task list, next-steps, mascot — but make no
+     * changes: skip the template fetch/copy, the feature applies, the dependency
+     * install, and `git init`. Each skipped action logs a `would …` line instead.
+     */
+    dryRun?: boolean;
 
     /**
      * Local directory containing the template subdirs (e.g. `vite/`,
@@ -53,20 +106,49 @@ interface InitCommandOptions {
     inPlace?: boolean;
 
     /**
+     * Inject the post-scaffold install offer's prompts (tests). When set, the
+     * offer runs regardless of TTY: `confirmInstall` drives the yes/no, and
+     * `selectManager` picks among the detected managers.
+     */
+    installPrompt?: {
+        confirmInstall: () => Promise<boolean>;
+        selectManager: (managers: ReadonlyArray<PackageManager>) => Promise<PackageManager>;
+    };
+
+    /**
      * Force the post-scaffold "add auth / email?" offer on (the `--interactive`
      * flag). When omitted, the offer runs only when stdin is a TTY. `--yes`
      * suppresses it regardless. Has no effect once {@link prompt} is injected.
      */
     interactive?: boolean;
+
     logger: Logger;
+
     name?: string;
 
     /**
-     * Inject the offer's prompts (tests). When set, the offer is treated as
-     * interactive regardless of TTY, and these drive the feature multi-select
-     * and the auth-provider sub-select.
+     * Local directory holding create-vite bases (one `template-&lt;id>/` subdir per
+     * framework). When set with `vite`, the overlay copies the base from disk
+     * instead of fetching `create-vite` over the network — offline mode + tests.
      */
-    prompt?: Pick<OfferDeps, "multiSelect" | "select">;
+    overlayBaseFrom?: string;
+
+    /** Probe for which package managers are installed (tests). Defaults to a real `&lt;pm> --version` check. */
+    packageManagerProbe?: PackageManagerProbe;
+
+    /**
+     * Inject the offer's prompts (tests). When set, the offer is treated as
+     * interactive regardless of TTY, and these drive the feature multi-select,
+     * the auth-provider sub-select, and the storage bucket-name text input.
+     */
+    prompt?: Pick<OfferDeps, "multiSelect" | "select" | "text">;
+
+    /**
+     * Override the git ref (branch, tag, or commit) the default template source
+     * is fetched from. Takes precedence over the version-derived ref. Ignored
+     * when `source` or `from` is set.
+     */
+    ref?: string;
 
     /** Local registry root for the offer's `runAddCommand` (offline / tests). Mirrors `from` but for registry items. */
     registryFrom?: string;
@@ -75,11 +157,25 @@ interface InitCommandOptions {
 
     /**
      * Override the remote source giget downloads from. Default:
-     * `gh:anolilab/lunora/templates/&lt;templateType>#v&lt;cliVersion>`. Tests
-     * typically use `from` instead to skip the network.
+     * `gh:anolilab/lunora/templates/&lt;templateType>#&lt;ref>`, where `&lt;ref>` is
+     * the `ref` option when set, else derived from the CLI version (pre-release
+     * channels → their branch, stable → `main`). Tests typically use `from`
+     * instead to skip the network.
      */
     source?: string;
+
+    /** Spawner for the post-scaffold dependency install (tests inject a recording stub). Defaults to a real subprocess. */
+    spawner?: Spawner;
+
     templateType?: Template;
+
+    /**
+     * Scaffold via the **create-vite overlay** for this framework (`react`,
+     * `vue`, `solid`, `svelte`, `vanilla`) instead of a bespoke template: fetch
+     * the official create-vite base and apply the Lunora layer on top. Takes
+     * precedence over `templateType`.
+     */
+    vite?: string;
 
     /** Suppress the offer entirely (the `--yes` flag): scaffold only, print the later-setup hint. */
     yes?: boolean;
@@ -133,51 +229,6 @@ export const send = mutation
 `;
 
 const DEFAULT_SOURCE_BASE = "gh:anolilab/lunora/templates";
-const DEFAULT_SOURCE_REF_FALLBACK = "alpha";
-
-/**
- * Pin the default template ref to the CLI's own published version (`vX.Y.Z`)
- * so a given CLI release always fetches the matching template snapshot.
- * Falls back to the alpha channel when the CLI is running unpublished
- * (version `"0.0.0"`) or its package.json can't be read.
- */
-const resolveCliVersion = (): string => {
-    try {
-        // Walk up from this module's directory to find @lunora/cli's package.json.
-        // Works whether the file is the built `dist/index.mjs` or the source under `src/`.
-        let directory = dirname(fileURLToPath(import.meta.url));
-
-        for (let index = 0; index < 5; index += 1) {
-            const candidate = join(directory, "package.json");
-
-            if (existsSync(candidate)) {
-                const parsed = JSON.parse(readFileSync(candidate, "utf8")) as { name?: string; version?: string };
-
-                if (parsed.name === "@lunora/cli" && typeof parsed.version === "string") {
-                    return parsed.version;
-                }
-            }
-
-            const parent = dirname(directory);
-
-            if (parent === directory) {
-                break;
-            }
-
-            directory = parent;
-        }
-    } catch {
-        // Fall through to the fallback.
-    }
-
-    return "0.0.0";
-};
-
-const resolveDefaultSourceRef = (): string => {
-    const version = resolveCliVersion();
-
-    return version === "0.0.0" ? DEFAULT_SOURCE_REF_FALLBACK : `v${version}`;
-};
 
 const isTextFile = (filePath: string): boolean => {
     const lastDot = filePath.lastIndexOf(".");
@@ -191,6 +242,117 @@ const isTextFile = (filePath: string): boolean => {
 
 const substitute = (content: string, name: string): string => content.replaceAll("{{name}}", name);
 
+/** A dependency published from this monorepo: the `lunorash` umbrella or any `@lunora/*` package. */
+const isLunoraDep = (name: string): boolean => name === "lunorash" || name.startsWith("@lunora/");
+
+/**
+ * Rewrite the `@lunora/*` + `lunorash` dependency ranges in a template's
+ * `package.json` to the CLI's release-channel dist-tag.
+ *
+ * Templates pin these at the `^0.0.0` placeholder so the monorepo's own tooling
+ * stays version-agnostic, but that placeholder resolves to an empty stub package
+ * on a consumer machine (and on a pre-release channel the `latest` tag is itself
+ * a placeholder). Stamping each Lunora-scoped range to {@link resolveDistTag}
+ * wires a scaffolded project to the same channel the running CLI shipped on —
+ * the same fix `resolveDepRange` applies to registry-added deps. Non-Lunora deps
+ * (react, vite, wrangler, …) are left untouched. Structural jsonc edits preserve
+ * the file's formatting; a parse failure leaves the text unchanged.
+ */
+
+/**
+ * Resolve every `@lunora/*` + `lunorash` dependency declared across the template's
+ * `package.json` files to the CONCRETE version its `distTag` currently points at
+ * (one registry lookup per package, in parallel). Scaffolds pin this exact version
+ * rather than the floating tag — a tag lets a stale lockfile / pnpm metadata cache
+ * silently install an older release (the specifier still matches, so the lockfile
+ * is never re-resolved). A package whose lookup fails is simply absent from the
+ * map, and {@link stampLunoraDeps} falls back to the tag for it (offline-safe).
+ */
+const resolveLunoraVersions = async (files: ReadonlyArray<string>, distTag: string): Promise<ReadonlyMap<string, string>> => {
+    const names = new Set<string>();
+
+    for (const file of files) {
+        if (basename(file) !== "package.json") {
+            continue;
+        }
+
+        try {
+            const parsed = JSON.parse(readFileSync(file, "utf8")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+
+            for (const section of ["dependencies", "devDependencies"] as const) {
+                for (const name of Object.keys(parsed[section] ?? {})) {
+                    if (isLunoraDep(name)) {
+                        names.add(name);
+                    }
+                }
+            }
+        } catch {
+            // Unparseable package.json — skip; stamping leaves it untouched too.
+        }
+    }
+
+    return resolveTagVersions(names, distTag);
+};
+
+const stampLunoraDeps = (packageJsonText: string, distTag: string, versions: ReadonlyMap<string, string>): string => {
+    let parsed: { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+
+    try {
+        parsed = JSON.parse(packageJsonText) as typeof parsed;
+    } catch {
+        return packageJsonText;
+    }
+
+    let text = packageJsonText;
+
+    for (const section of ["dependencies", "devDependencies"] as const) {
+        for (const name of Object.keys(parsed[section] ?? {})) {
+            if (!isLunoraDep(name)) {
+                continue;
+            }
+
+            // Pin the concrete resolved version when available; fall back to the
+            // floating dist-tag (offline / lookup failed).
+            const pin = versions.get(name) ?? distTag;
+            const edits = modify(text, [section, name], pin, { formattingOptions: { insertSpaces: true, tabSize: 4 } });
+
+            text = applyEdits(text, edits);
+        }
+    }
+
+    return text;
+};
+
+/**
+ * Native build scripts the scaffold's toolchain needs to run on install
+ * (esbuild/sharp/workerd, pulled in by Vite + Wrangler). pnpm v10+ blocks
+ * post-install build scripts by default; pre-approving them lets `pnpm install`
+ * run exactly these without the interactive `pnpm approve-builds` step.
+ */
+const PNPM_BUILT_DEPENDENCIES: ReadonlyArray<string> = ["esbuild", "sharp", "workerd"];
+
+/** File pnpm reads its settings from. */
+const PNPM_WORKSPACE_FILENAME = "pnpm-workspace.yaml";
+
+/**
+ * The `pnpm-workspace.yaml` written into a scaffold so `pnpm install` builds the
+ * toolchain's native deps without `pnpm approve-builds`. This is the new home for
+ * the setting — pnpm v10.16+ NO LONGER reads the `package.json` `pnpm` field.
+ *
+ * Uses the `allowBuilds` map (`name: true`) — the key pnpm v11's `approve-builds`
+ * writes and honours; the older `onlyBuiltDependencies` array is NOT honoured by
+ * pnpm 11.x at install time. npm/yarn ignore the file.
+ */
+const pnpmWorkspaceYaml = (): string =>
+    [
+        "# pnpm reads its settings from here (the package.json `pnpm` field is no longer read).",
+        "# Pre-approve the toolchain's native build scripts so `pnpm install` runs them",
+        "# without the interactive `pnpm approve-builds` step.",
+        "allowBuilds:",
+        ...PNPM_BUILT_DEPENDENCIES.map((name) => `    ${name}: true`),
+        "",
+    ].join("\n");
+
 const collectFiles = (directory: string): ReadonlyArray<string> => {
     const out: string[] = [];
 
@@ -201,9 +363,15 @@ const collectFiles = (directory: string): ReadonlyArray<string> => {
     return out;
 };
 
-const copyTemplate = (sourceDirectory: string, target: string, name: string): ReadonlyArray<string> => {
+const copyTemplate = async (sourceDirectory: string, target: string, name: string): Promise<ReadonlyArray<string>> => {
     const files = collectFiles(sourceDirectory);
     const written: string[] = [];
+    const distTag = resolveDistTag();
+
+    // Resolve each Lunora dep's tag → concrete version once, up front, so the
+    // scaffold pins exact versions instead of the floating tag (see
+    // resolveLunoraVersions). Network best-effort; falls back to the tag per dep.
+    const versions = await resolveLunoraVersions(files, distTag);
 
     for (const source of files) {
         const relativePath = relative(sourceDirectory, source);
@@ -212,7 +380,15 @@ const copyTemplate = (sourceDirectory: string, target: string, name: string): Re
         mkdirSync(dirname(destination), { recursive: true });
 
         const raw = readFileSync(source);
-        const text = isTextFile(source) ? substitute(raw.toString("utf8"), name) : undefined;
+        let text = isTextFile(source) ? substitute(raw.toString("utf8"), name) : undefined;
+
+        // Pin the template's `@lunora/*` + `lunorash` placeholder ranges to the
+        // concrete published version (falling back to the CLI's release channel
+        // tag) so the scaffold installs real code, not the `^0.0.0` stub. Other
+        // deps and non-package.json files pass through.
+        if (text !== undefined && basename(source) === "package.json") {
+            text = stampLunoraDeps(text, distTag, versions);
+        }
 
         if (text === undefined) {
             writeFileSync(destination, raw);
@@ -226,12 +402,12 @@ const copyTemplate = (sourceDirectory: string, target: string, name: string): Re
     return written;
 };
 
-const resolveTemplateSource = (templateType: Template, source: string | undefined): string => {
+const resolveTemplateSource = (templateType: Template, source: string | undefined, ref: string | undefined): string => {
     if (source !== undefined && source.length > 0) {
         return source;
     }
 
-    return `${DEFAULT_SOURCE_BASE}/${templateType}#${resolveDefaultSourceRef()}`;
+    return `${DEFAULT_SOURCE_BASE}/${templateType}#${resolveSourceRef(ref)}`;
 };
 
 /**
@@ -248,15 +424,262 @@ const isSafeSource = (source: string): boolean => {
     return source.startsWith("gh:") || source.startsWith("github:") || source.startsWith("https://");
 };
 
-const logScaffoldSuccess = (logger: Logger, written: ReadonlyArray<string>, target: string, name: string): void => {
-    logger.success(`scaffolded ${String(written.length)} files into ${target}`);
-    logger.info("next steps:");
-    logger.info(`  cd ${name}`);
-    logger.info("  pnpm install");
-    logger.info("  pnpm dev");
+/** One consistent `[dry-run] would …` line for every skipped side effect. */
+const logWould = (logger: Logger, action: string): void => {
+    logger.info(`[dry-run] would ${action}`);
 };
 
-const scaffoldFromLocal = (fromRoot: string, templateType: Template, target: string, name: string, logger: Logger): InitCommandResult => {
+const logScaffoldSuccess = (logger: Logger, written: ReadonlyArray<string>, target: string): void => {
+    // Cosmetic blank line above the success so it isn't glued to the task
+    // checklist — TTY only, so piped / JSON output stays clean.
+    if (isInteractive()) {
+        process.stdout.write("\n");
+    }
+
+    logger.success(`scaffolded ${String(written.length)} files into ${target}`);
+};
+
+/** The shell command that runs a project script with `manager` (`pnpm dev`, `npm run dev`, …). */
+const runScriptCommand = (manager: PackageManager, script: string): string => {
+    if (manager === "npm") {
+        return `npm run ${script}`;
+    }
+
+    if (manager === "bun") {
+        return `bun run ${script}`;
+    }
+
+    // pnpm / yarn run scripts by bare name.
+    return `${manager} ${script}`;
+};
+
+/**
+ * Walk up from `startDirectory` looking for a workspace root — a `pnpm-workspace.yaml`
+ * or a `package.json` with a `workspaces` field. Used to skip the dependency
+ * install offer: a freshly-scaffolded package isn't listed in the workspace yet,
+ * so installing from inside it won't resolve `workspace:` deps — the user must
+ * install from the repo root after wiring it in.
+ */
+const isInsideMonorepo = (startDirectory: string): boolean => {
+    let directory = resolve(startDirectory);
+
+    for (;;) {
+        if (existsSync(join(directory, "pnpm-workspace.yaml"))) {
+            return true;
+        }
+
+        const packagePath = join(directory, "package.json");
+
+        if (existsSync(packagePath)) {
+            try {
+                const parsed = JSON.parse(readFileSync(packagePath, "utf8")) as { workspaces?: unknown };
+
+                if (parsed.workspaces !== undefined) {
+                    return true;
+                }
+            } catch {
+                // Unreadable / invalid package.json — not a workspace root we can trust.
+            }
+        }
+
+        const parent = dirname(directory);
+
+        if (parent === directory) {
+            return false;
+        }
+
+        directory = parent;
+    }
+};
+
+/** Walk up from `startDirectory` to see if it already sits inside a git work-tree (an ancestor has a `.git`). */
+const isInsideGitRepo = (startDirectory: string): boolean => {
+    let directory = resolve(startDirectory);
+
+    for (;;) {
+        if (existsSync(join(directory, ".git"))) {
+            return true;
+        }
+
+        const parent = dirname(directory);
+
+        if (parent === directory) {
+            return false;
+        }
+
+        directory = parent;
+    }
+};
+
+/**
+ * After scaffolding, optionally `git init` the new project — create-astro's git
+ * step. Only on a real TTY (never CI / `--yes`), and skipped when the project is
+ * already inside a git work-tree (e.g. scaffolded into an existing repo or this
+ * monorepo), since a nested repo there is rarely what you want.
+ */
+const maybeOfferGit = async (options: InitCommandOptions, target: string): Promise<void> => {
+    if (options.yes === true || !isInteractive() || isInsideGitRepo(dirname(target))) {
+        return;
+    }
+
+    if (!(await tuiConfirm(COPY.git, { badge: BADGES.git, defaultYes: false }))) {
+        await tuiInfo("Sounds good! You can always run git init manually.");
+
+        return;
+    }
+
+    if (options.dryRun === true) {
+        logWould(options.logger, "initialize a git repository");
+
+        return;
+    }
+
+    const spawner = options.spawner ?? defaultSpawner;
+    const result = await withTuiSpinner("Initializing a git repository…", () => spawner({ args: ["init"], command: "git", cwd: target }));
+
+    if (result.code === 0) {
+        await emitStep("git", "Initialized an empty git repository.");
+    } else {
+        options.logger.warn("`git init` failed — initialize it yourself later with `git init`.");
+    }
+};
+
+/**
+ * Print the post-scaffold "next steps". When deps were already installed (the
+ * user accepted the install offer), the `install` line is dropped and the `dev`
+ * line uses the chosen manager; otherwise it defaults to `pnpm`. Inside a
+ * monorepo we point at the workspace root, since installing in the new package
+ * before it's wired into the workspace won't work.
+ */
+const printNextSteps = async (name: string, installed: PackageManager | undefined, insideMonorepo: boolean): Promise<void> => {
+    const manager: PackageManager = installed ?? "pnpm";
+
+    const steps: NextStep[] = [{ code: `cd ./${name}`, lead: "Enter your project directory using" }];
+
+    if (installed === undefined) {
+        steps.push({ code: `${manager} install`, lead: "Install dependencies with", tail: insideMonorepo ? " from the workspace root" : undefined });
+    }
+
+    steps.push(
+        { code: runScriptCommand(manager, "dev"), lead: "Run", tail: " to start the dev server." },
+        { code: "lunora add", lead: "Add features like auth or storage using" },
+    );
+
+    const help: NextStep[] = [
+        { code: "https://lunora.sh/docs", lead: "Read the docs at" },
+        { code: "https://lunora.sh/chat", lead: "Stuck? Join the chat at" },
+    ];
+
+    if (isInteractive()) {
+        await tuiNextSteps(BADGES.next, COPY.nextHeader, steps, help);
+
+        return;
+    }
+
+    const lines = steps.map((step) => `${step.lead} ${step.code}${step.tail ?? ""}`);
+
+    lines.push("", ...help.map((line) => `${line.lead} ${line.code}${line.tail ?? ""}`));
+
+    await emitStep("next", COPY.nextHeader, lines.join("\n"));
+};
+
+/** The install offer runs only on a real TTY or when its prompts are injected (tests) — never auto-installs in CI. */
+const offerInstallIsInteractive = (options: InitCommandOptions): boolean => options.yes !== true && (options.installPrompt !== undefined || isInteractive());
+
+/**
+ * After a successful scaffold, offer to install dependencies. Detects the
+ * installed package managers (pnpm > bun > yarn > npm), confirms, then — when
+ * more than one is available — lets the user pick (defaulting to the most
+ * preferred). Returns the manager that installed, or `undefined` when skipped or
+ * on failure (the scaffold still succeeds either way).
+ */
+const maybeOfferInstall = async (options: InitCommandOptions, target: string): Promise<PackageManager | undefined> => {
+    if (!offerInstallIsInteractive(options)) {
+        return undefined;
+    }
+
+    // Inside a monorepo, don't offer to install: the new package isn't part of the
+    // workspace yet, so an install from here can't resolve its `workspace:` deps.
+    // The next-steps hint points the user at the workspace root instead.
+    if (isInsideMonorepo(dirname(target))) {
+        return undefined;
+    }
+
+    const managers = detectInstalledManagers(options.packageManagerProbe);
+    const [defaultManager] = managers;
+
+    if (defaultManager === undefined) {
+        // No package manager on PATH — nothing to offer; the next-steps hint covers it.
+        return undefined;
+    }
+
+    const confirm = options.installPrompt?.confirmInstall ?? (async (): Promise<boolean> => tuiConfirm(COPY.install, { badge: BADGES.deps, defaultYes: true }));
+
+    if (!(await confirm())) {
+        await tuiInfo("No problem! Remember to install dependencies after setup.");
+
+        return undefined;
+    }
+
+    let manager = defaultManager;
+
+    if (managers.length > 1) {
+        manager = options.installPrompt
+            ? await options.installPrompt.selectManager(managers)
+            : ((await tuiSelect(
+                  COPY.packageManager,
+                  managers.map((candidate) => {
+                      return { label: candidate, value: candidate };
+                  }),
+                  { badge: BADGES.deps, default: defaultManager },
+              )) ?? defaultManager);
+    }
+
+    if (options.dryRun === true) {
+        // Walk the prompts but install nothing; next-steps still lists install.
+        logWould(options.logger, `install dependencies with ${manager}`);
+
+        return undefined;
+    }
+
+    // Only when pnpm is the chosen manager: write the build-script allowlist to
+    // pnpm-workspace.yaml just before the install (pnpm v10.16+ no longer reads
+    // the package.json `pnpm` field), so `pnpm install` runs the toolchain's
+    // native builds (esbuild/sharp/workerd) without a follow-up
+    // `pnpm approve-builds`. npm/yarn scaffolds don't get a stray pnpm file.
+    if (manager === "pnpm") {
+        const workspacePath = join(target, PNPM_WORKSPACE_FILENAME);
+
+        if (!existsSync(workspacePath)) {
+            writeFileSync(workspacePath, pnpmWorkspaceYaml(), "utf8");
+        }
+    }
+
+    const spawner = options.spawner ?? defaultSpawner;
+    const { args, command } = installArgsFor(manager);
+
+    // Stream the package manager's OWN output straight through (the spawner
+    // inherits stdio) — NOT behind a TUI spinner. An Ink spinner owns the
+    // terminal, so it garbles the manager's live progress and blocks any prompt
+    // it shows (e.g. pnpm's build-script approval). `emitStep` also gives the
+    // line its own breathing room, so the manager output is cleanly separated
+    // from the package-manager answer above it.
+    await emitStep("deps", `Installing dependencies with ${manager}…`);
+
+    const result = await spawner({ args, command, cwd: target });
+
+    if (result.code !== 0) {
+        options.logger.warn(`\`${command} install\` exited with code ${String(result.code)} — run it yourself in ${basename(target)}/.`);
+
+        return undefined;
+    }
+
+    await emitStep("deps", `Dependencies installed with ${manager}.`);
+
+    return manager;
+};
+
+const scaffoldFromLocal = async (fromRoot: string, templateType: Template, target: string, name: string, logger: Logger): Promise<InitCommandResult> => {
     const templateDirectory = join(fromRoot, templateType);
 
     if (!existsSync(templateDirectory)) {
@@ -265,9 +688,9 @@ const scaffoldFromLocal = (fromRoot: string, templateType: Template, target: str
         return { code: 1, files: [], target };
     }
 
-    const written = copyTemplate(templateDirectory, target, name);
+    const written = await copyTemplate(templateDirectory, target, name);
 
-    logScaffoldSuccess(logger, written, target, name);
+    logScaffoldSuccess(logger, written, target);
 
     return { code: 0, files: written, target };
 };
@@ -279,48 +702,174 @@ const scaffoldFromLocal = (fromRoot: string, templateType: Template, target: str
  * identical to the local path so we have one rule for "what counts as a
  * text file" and one place that decides the destination layout.
  */
-const scaffoldFromRemote = async (
-    source: string | undefined,
-    templateType: Template,
-    target: string,
-    name: string,
-    logger: Logger,
-): Promise<InitCommandResult> => {
+const scaffoldFromRemote = async (options: {
+    logger: Logger;
+    name: string;
+    ref: string | undefined;
+    source: string | undefined;
+    target: string;
+    templateType: Template;
+}): Promise<InitCommandResult> => {
+    const { logger, name, ref, source, target, templateType } = options;
     const stagingRoot = mkdtempSync(join(tmpdir(), "lunora-init-fetch-"));
     const stagingDirectory = join(stagingRoot, "template");
 
     try {
-        const remote = resolveTemplateSource(templateType, source);
+        const remote = resolveTemplateSource(templateType, source, ref);
 
-        logger.info(`fetching template from ${remote}`);
+        // Fetch + scaffold as a live checklist ("Project initialized!" with ✔ rows,
+        // create-astro style; off a TTY the tasks run bare so CI/tests stay clean).
+        let downloaded: { commit?: string; dir: string; source: string } | undefined;
+        let written: ReadonlyArray<string> = [];
 
-        const downloaded = (await downloadTemplate(remote, {
-            cwd: stagingRoot,
-            dir: stagingDirectory,
-            force: true,
-            install: false,
-            silent: true,
-        })) as { commit?: string; dir: string; source: string };
+        await tuiTasks(
+            [
+                {
+                    label: `${templateType} template fetched`,
+                    run: async () => {
+                        downloaded = await downloadTemplate(remote, {
+                            cwd: stagingRoot,
+                            dir: stagingDirectory,
+                            force: true,
+                            install: false,
+                            silent: true,
+                        });
+                    },
+                },
+                {
+                    label: `files copied into ${name}/`,
+                    run: async () => {
+                        written = await copyTemplate(stagingDirectory, target, name);
+                    },
+                },
+            ],
+            { end: "Project initialized!", start: "Project initializing…" },
+        );
 
-        // Surface the resolved provenance so the user can audit what was
-        // fetched before any files are copied into the project tree.
         const staged = collectFiles(stagingDirectory);
 
-        if (downloaded.commit) {
-            logger.info(`resolved ${downloaded.source} @ ${downloaded.commit} (${String(staged.length)} file(s))`);
-        } else {
-            logger.info(`resolved ${downloaded.source} (${String(staged.length)} file(s))`);
+        // Cosmetic blank line above the provenance note (TTY only, so it doesn't
+        // glue to the task checklist) — keeps piped / JSON output clean.
+        if (isInteractive()) {
+            process.stdout.write("\n");
         }
 
-        const written = copyTemplate(stagingDirectory, target, name);
+        // One concise provenance line so the user can still audit what was pulled.
+        logger.info(
+            downloaded?.commit
+                ? `template: ${downloaded.source} @ ${downloaded.commit} (${String(staged.length)} files)`
+                : `template: ${downloaded?.source ?? remote} (${String(staged.length)} files)`,
+        );
 
-        logScaffoldSuccess(logger, written, target, name);
+        logScaffoldSuccess(logger, written, target);
 
         return { code: 0, files: written, target };
     } catch (error) {
+        if (error instanceof PromptCancelledError) {
+            throw error;
+        }
+
+        const { hints, message } = describeDownloadFailure(error, {
+            ref: resolveSourceRef(ref),
+            remote: resolveTemplateSource(templateType, source, ref),
+            templateType,
+        });
+
+        logger.error(message);
+
+        for (const hint of hints) {
+            logger.warn(hint);
+        }
+
+        return { code: 1, files: [], target };
+    } finally {
+        rmSync(stagingRoot, { force: true, recursive: true });
+    }
+};
+
+/** Mirror create-vite's dotfile rename — it stores `.gitignore` etc. with a leading `_` and renames on scaffold. */
+const renameCreateViteDotfiles = (directory: string): void => {
+    for (const file of ["_gitignore", "_npmrc", "_gitattributes"]) {
+        const from = join(directory, file);
+
+        if (existsSync(from)) {
+            renameSync(from, join(directory, `.${file.slice(1)}`));
+        }
+    }
+};
+
+/**
+ * Overlay path: scaffold a fresh `create-vite` base for `framework` into
+ * `target`, then apply the Lunora overlay. The base comes from disk
+ * (`overlayBaseFrom`, offline/tests) or `create-vite` over the network.
+ */
+const scaffoldViteOverlay = async (options: {
+    framework: OverlayFramework;
+    logger: Logger;
+    name: string;
+    overlayBaseFrom: string | undefined;
+    target: string;
+}): Promise<InitCommandResult> => {
+    const { framework, logger, name, overlayBaseFrom, target } = options;
+    const adapter = ADAPTERS[framework];
+    const stagingRoot = mkdtempSync(join(tmpdir(), "lunora-vite-base-"));
+
+    try {
+        // The local-base validation stays an early return so the exact error is
+        // preserved; only the actual file work runs inside the task checklist.
+        let localBase: string | undefined;
+
+        if (overlayBaseFrom !== undefined) {
+            localBase = join(overlayBaseFrom, `template-${adapter.createViteTemplate}`);
+
+            if (!existsSync(localBase)) {
+                logger.error(`create-vite base not found on disk: ${localBase}`);
+
+                return { code: 1, files: [], target };
+            }
+        }
+
+        const copyBase = async (): Promise<void> => {
+            if (localBase !== undefined) {
+                cpSync(localBase, target, { recursive: true });
+
+                return;
+            }
+
+            const stagingDirectory = join(stagingRoot, "base");
+            const remote = `github:vitejs/vite/packages/create-vite/template-${adapter.createViteTemplate}#main`;
+
+            await downloadTemplate(remote, { cwd: stagingRoot, dir: stagingDirectory, force: true, install: false, silent: true });
+            renameCreateViteDotfiles(stagingDirectory);
+            cpSync(stagingDirectory, target, { recursive: true });
+        };
+
+        let written: ReadonlyArray<string> = [];
+
+        await tuiTasks(
+            [
+                { label: `create-vite (${adapter.label}) base ready`, run: copyBase },
+                {
+                    label: `Lunora overlay applied (${adapter.label})`,
+                    run: async () => {
+                        written = await applyLunoraOverlay({ adapter, distTag: resolveDistTag(), logger, name, target });
+                    },
+                },
+            ],
+            { end: "Project initialized!", start: "Project initializing…" },
+        );
+
+        logScaffoldSuccess(logger, written, target);
+
+        return { code: 0, files: [...collectFiles(target)], target };
+    } catch (error) {
+        if (error instanceof PromptCancelledError) {
+            throw error;
+        }
+
         const message = error instanceof Error ? error.message : String(error);
 
-        logger.error(`failed to download template: ${message}`);
+        logger.error(`failed to scaffold the ${adapter.label} base: ${message}`);
 
         return { code: 1, files: [], target };
     } finally {
@@ -557,68 +1106,240 @@ const offerIsInteractive = (options: InitCommandOptions): boolean =>
  */
 const maybeOfferExtras = async (options: InitCommandOptions, projectDirectory: string): Promise<void> => {
     const interactive = offerIsInteractive(options);
+    const preselected =
+        options.add === undefined
+            ? []
+            : parseFeatureList(options.add, (message) => {
+                  options.logger.warn(message);
+              });
 
-    const apply = async (names: ReadonlyArray<FeatureItem>): Promise<boolean> => {
-        const result = await runAddCommand({
-            allowUnsafeSource: options.allowUnsafeSource,
-            cwd: projectDirectory,
-            from: options.registryFrom,
-            logger: options.logger,
-            names: [...names],
-            source: options.registrySource,
-            yes: true,
+    // Each registry apply mutates shared project files; the whole batch runs
+    // behind ONE progress line whose label changes per feature (no-op off a TTY,
+    // so tests/CI run bare). Behind the spinner the registry command's own
+    // progress logging is muted — it writes to the same stdout the live spinner
+    // repaints, which would garble the terminal — but errors/warnings still
+    // surface. Off a TTY there's no spinner, so the full logger is kept and CI
+    // retains the detail.
+    const applyAll = async (plans: ReadonlyArray<FeatureApply>): Promise<boolean> => {
+        if (plans.length === 0) {
+            return true;
+        }
+
+        // --dry-run: report what would be added without touching the project.
+        if (options.dryRun === true) {
+            logWould(options.logger, `add ${plans.map((plan) => plan.label).join(", ")}`);
+
+            return true;
+        }
+
+        // Warnings/errors raised mid-apply can't be written straight to stdout:
+        // the live gradient spinner repaints the same lines, so an interleaved
+        // write breaks Ink's cursor math and orphans the spinner frame (the
+        // stacked "adding …" rows bug). Buffer them while the spinner is live and
+        // replay after it unmounts, so they still surface — just cleanly, below
+        // the settled `add` row.
+        const buffered: { level: "error" | "warn"; message: string }[] = [];
+        const applyLogger: Logger = isInteractive()
+            ? {
+                  error: (message) => {
+                      buffered.push({ level: "error", message });
+                  },
+                  info: () => {},
+                  success: () => {},
+                  warn: (message) => {
+                      buffered.push({ level: "warn", message });
+                  },
+              }
+            : options.logger;
+
+        const steps = plans.map((plan) => {
+            return {
+                running: `adding ${plan.label}…`,
+                task: () =>
+                    runAddCommand({
+                        allowUnsafeSource: options.allowUnsafeSource,
+                        cwd: projectDirectory,
+                        from: options.registryFrom,
+                        logger: applyLogger,
+                        names: [...plan.names],
+                        ref: options.ref,
+                        source: options.registrySource,
+                        transformManifest: plan.transformManifest,
+                        yes: true,
+                    }),
+            };
         });
 
-        return result.code === 0;
+        const done = `added ${plans.map((plan) => plan.label).join(", ")}`;
+        const results = await withTuiBadgeProgress(BADGES.add, steps, done);
+
+        // Spinner is gone — now it's safe to surface anything the applies raised.
+        for (const { level, message } of buffered) {
+            options.logger[level](message);
+        }
+
+        return results.every((result) => result.code === 0);
     };
 
-    await offerRegistryExtras({
-        apply,
+    const deps: OfferDeps = {
+        applyAll,
         interactive,
         logger: options.logger,
-        multiSelect: options.prompt?.multiSelect ?? ((message, choices, settings) => promptMultiSelect(message, choices, settings)),
-        select: options.prompt?.select ?? ((message, choices, settings): Promise<FeatureItem | undefined> => promptSelect(message, choices, settings)),
-    });
+        multiSelect: options.prompt?.multiSelect ?? ((message, choices, settings) => tuiMultiSelect(message, choices, { ...settings, badge: BADGES.add })),
+        preselected: preselected.length > 0 ? preselected : undefined,
+        projectName: basename(projectDirectory),
+        select:
+            options.prompt?.select ??
+            ((message, choices, settings): Promise<FeatureItem | undefined> => tuiSelect(message, choices, { ...settings, badge: BADGES.add })),
+        text: options.prompt?.text ?? ((message, settings) => tuiText(message, { ...settings, badge: BADGES.add })),
+    };
+
+    // `--add` applies its features directly (no headline, no multi-select).
+    if (preselected.length > 0) {
+        await offerRegistryExtras(deps);
+
+        return;
+    }
+
+    // A plain headline for the interactive offer (no badge, just the section
+    // intro). TTY only — off a TTY the offer prints its own structured hint
+    // through the logger, so we don't write raw copy to stdout (keeps piped /
+    // JSON output clean).
+    if (isInteractive()) {
+        await tuiHeadline(COPY.extras);
+    }
+
+    await offerRegistryExtras(deps);
 };
 
-/** Scaffold a brand-new project directory (the non-`--here` path). */
-const scaffoldNewProject = async (options: InitCommandOptions, cwd: string): Promise<InitCommandResult> => {
-    const name = options.name ?? "lunora-app";
-    const templateType: Template = options.templateType ?? "vite";
+/** Default framework when none is specified — the React create-vite overlay. */
+const DEFAULT_FRAMEWORK = "react";
 
+/**
+ * The frameworks offered in the interactive picker. The create-vite frameworks
+ * (`react` / `vue` / `solid` / `svelte`) scaffold via the overlay engine — the
+ * official create-vite base plus the Lunora layer — while the rest are bespoke
+ * Lunora templates. (`vanilla` is overlay-only via `--vite`; `next` is hidden
+ * until available.)
+ */
+const FRAMEWORK_CHOICES: ReadonlyArray<{ description: string; label: string; value: string }> = [
+    { description: "React SPA — official create-vite base + the Lunora layer (the default)", label: "React", value: "react" },
+    { description: "Vue SPA — create-vite base + Lunora", label: "Vue", value: "vue" },
+    { description: "Solid SPA — create-vite base + Lunora", label: "Solid", value: "solid" },
+    { description: "Svelte SPA — create-vite base + Lunora", label: "Svelte", value: "svelte" },
+    { description: "TanStack Start (React) — SSR with live-loader routes", label: "TanStack Start · React", value: "tanstack-start-react" },
+    { description: "TanStack Start (Solid)", label: "TanStack Start · Solid", value: "tanstack-start-solid" },
+    { description: "React Router (v7, framework mode) — SSR composed into the Lunora worker", label: "React Router", value: "react-router" },
+    { description: "Astro + a standalone Lunora worker", label: "Astro", value: "astro" },
+    { description: "AnalogJS (Angular) — single-worker, Lunora mounted in Nitro", label: "Analog", value: "analog" },
+    { description: "Nuxt (Vue) — single-worker, Lunora mounted in Nitro", label: "Nuxt", value: "nuxt" },
+    { description: "SvelteKit + a standalone Lunora worker", label: "SvelteKit", value: "sveltekit" },
+    { description: "Worker only — no frontend", label: "Standalone", value: "standalone" },
+];
+
+/** Comma-joined choice values for the non-interactive error hint. */
+/** create-vite overlay frameworks — passed via `--vite`. */
+const OVERLAY_VALUES = Object.keys(ADAPTERS).join("|");
+
+/** Bespoke templates — passed via `-t`. */
+const TEMPLATE_VALUES = FRAMEWORK_CHOICES.filter((choice) => !isOverlayFramework(choice.value))
+    .map((choice) => choice.value)
+    .join("|");
+
+/** What to scaffold: a create-vite overlay framework, or a bespoke Lunora template. */
+type ScaffoldChoice = { framework: string; kind: "overlay" } | { kind: "template"; templateType: Template };
+
+/** Map a picker/flag value to a scaffold choice — create-vite frameworks overlay, everything else is a bespoke template. */
+const toScaffoldChoice = (value: string): ScaffoldChoice =>
+    isOverlayFramework(value) ? { framework: value, kind: "overlay" } : { kind: "template", templateType: value as Template };
+
+/**
+ * Resolve what to scaffold. An explicit `--vite` framework or `-t` template
+ * wins; otherwise an interactive run shows the framework picker, and a
+ * `--yes` run takes the React overlay default. The non-interactive
+ * "nothing specified + no --yes" case is rejected earlier by
+ * {@link nonInteractiveInitError}, so it never reaches the silent default.
+ */
+const resolveScaffoldChoice = async (options: InitCommandOptions): Promise<ScaffoldChoice> => {
+    if (options.vite !== undefined) {
+        return { framework: options.vite, kind: "overlay" };
+    }
+
+    if (options.templateType !== undefined) {
+        return { kind: "template", templateType: options.templateType };
+    }
+
+    if (!isInteractive() || options.yes === true) {
+        return { framework: DEFAULT_FRAMEWORK, kind: "overlay" };
+    }
+
+    return toScaffoldChoice((await tuiSelect(COPY.framework, FRAMEWORK_CHOICES, { badge: BADGES.tmpl, default: DEFAULT_FRAMEWORK })) ?? DEFAULT_FRAMEWORK);
+};
+
+/**
+ * In a non-interactive terminal `init` can't prompt for the name or template, so
+ * require them on the command line instead of silently scaffolding `lunora-app`
+ * with the default template. `--yes` opts into the defaults; an injected name +
+ * templateType (tests) satisfies the check. Returns an error message, or
+ * `undefined` when the run may proceed.
+ */
+const nonInteractiveInitError = (options: InitCommandOptions): string | undefined => {
+    if (isInteractive() || options.yes === true) {
+        return undefined;
+    }
+
+    const missing: string[] = [];
+
+    if (options.name === undefined) {
+        missing.push("a project name (`lunora init <name>`)");
+    }
+
+    if (options.templateType === undefined && options.vite === undefined) {
+        missing.push(`a framework — \`--vite <${OVERLAY_VALUES}>\` for an SPA, or \`-t <${TEMPLATE_VALUES}>\` for a bespoke template`);
+    }
+
+    if (missing.length === 0) {
+        return undefined;
+    }
+
+    return `lunora init can't prompt in a non-interactive terminal — provide ${missing.join(" and ")}, or pass --yes to accept the defaults.`;
+};
+
+/**
+ * Overlay path: a create-vite framework (the default, `--vite`, or the picker)
+ * fetches a stock create-vite base (over the network unless `overlayBaseFrom` is
+ * set) and applies the Lunora layer on top.
+ */
+const scaffoldOverlayPath = async (options: InitCommandOptions, framework: string, name: string, target: string): Promise<InitCommandResult> => {
+    if (!isOverlayFramework(framework)) {
+        options.logger.error(`init: unknown framework "${framework}". Supported overlays: ${Object.keys(ADAPTERS).join(", ")}.`);
+
+        return { code: 1, files: [], target };
+    }
+
+    if (!(await verifyRemoteTemplate({ isLocal: options.overlayBaseFrom !== undefined, logger: options.logger }))) {
+        return { code: 1, files: [], target };
+    }
+
+    mkdirSync(target, { recursive: true });
+
+    return scaffoldViteOverlay({ framework, logger: options.logger, name, overlayBaseFrom: options.overlayBaseFrom, target });
+};
+
+/**
+ * Bespoke-template path: copy from `--from` (offline / tests), else fetch the
+ * remote template with giget — verifying connectivity + the ref first so a bad
+ * `--ref`/`--source` or being offline fails fast and clean.
+ */
+const scaffoldTemplatePath = async (options: InitCommandOptions, templateType: Template, name: string, target: string): Promise<InitCommandResult> => {
     if (templateType === "next") {
-        options.logger.warn('template "next" is not yet available — re-run with `-t vite` or `-t standalone`.');
+        options.logger.warn('template "next" is not yet available — re-run with `--vite react` or `-t standalone`.');
 
-        return { code: 1, files: [], target: "" };
+        return { code: 1, files: [], target };
     }
 
-    // Guard the project name against path traversal: it becomes a directory
-    // under cwd, so a name containing separators or `..` could scaffold outside
-    // the intended parent. Mirrors the `--source` `isSafeSource` gate.
-    if (name.includes("/") || name.includes("\\") || name === ".." || name === ".") {
-        options.logger.error(`init: refusing project name "${name}" — must not contain path separators or be "." / "..".`);
-
-        return { code: 1, files: [], target: "" };
-    }
-
-    const target = resolve(cwd, name);
-
-    if (existsSync(target)) {
-        const entries = readdirSync(target);
-
-        if (entries.length > 0) {
-            options.logger.error(`target directory not empty: ${target}`);
-
-            return { code: 1, files: [], target };
-        }
-    }
-
-    // Local-fallback path: `--from /path/to/templates` skips the network and
-    // copies straight from disk. Used by the clean-machine smoke + the unit
-    // tests; also a working offline mode for end users with a pre-cloned
-    // template tree.
     if (options.from !== undefined) {
-        return scaffoldFromLocal(options.from, templateType, target, name, options.logger);
+        return await scaffoldFromLocal(options.from, templateType, target, name, options.logger);
     }
 
     if (options.source !== undefined && options.source.length > 0 && !options.allowUnsafeSource && !isSafeSource(options.source)) {
@@ -630,7 +1351,110 @@ const scaffoldNewProject = async (options: InitCommandOptions, cwd: string): Pro
         return { code: 1, files: [], target };
     }
 
-    return scaffoldFromRemote(options.source, templateType, target, name, options.logger);
+    if (!(await verifyRemoteTemplate({ isLocal: false, logger: options.logger, source: resolveTemplateSource(templateType, options.source, options.ref) }))) {
+        return { code: 1, files: [], target };
+    }
+
+    return scaffoldFromRemote({ logger: options.logger, name, ref: options.ref, source: options.source, target, templateType });
+};
+
+const scaffoldNewProject = async (
+    options: InitCommandOptions,
+    cwd: string,
+    recordTarget: (target: string, preExisted: boolean) => void,
+): Promise<InitCommandResult> => {
+    // Moonrise header, then create-astro-style linear questions: each prompt shows
+    // its badge + question and collapses to a dimmed transcript line on submit.
+    await tuiMoonrise("realtime backend on Cloudflare Workers + Durable Objects");
+
+    const blocked = nonInteractiveInitError(options);
+
+    if (blocked !== undefined) {
+        options.logger.error(blocked);
+
+        return { code: 1, files: [], target: "" };
+    }
+
+    // No name argument → ask for one (a TTY shows the prompt; with `--yes` /
+    // non-interactive it takes the generated lunar default). A fresh fun name is
+    // generated per run so an empty submit lands on something nicer than a static
+    // placeholder (create-astro does the same).
+    const suggestedName = generateProjectName();
+    const name = options.name ?? (await tuiText(COPY.name, { badge: BADGES.dir, default: suggestedName, placeholder: suggestedName }));
+    const choice = await resolveScaffoldChoice(options);
+
+    // Guard the project name against path traversal: it becomes a directory
+    // under cwd, so a name containing separators or `..` could scaffold outside
+    // the intended parent. Mirrors the `--source` `isSafeSource` gate.
+    if (name.includes("/") || name.includes("\\") || name === ".." || name === ".") {
+        options.logger.error(`init: refusing project name "${name}" — must not contain path separators or be "." / "..".`);
+
+        return { code: 1, files: [], target: "" };
+    }
+
+    const target = resolve(cwd, name);
+    const targetPreExisted = existsSync(target);
+
+    if (targetPreExisted) {
+        const entries = readdirSync(target);
+
+        if (entries.length > 0) {
+            options.logger.error(`target directory not empty: ${target}`);
+
+            return { code: 1, files: [], target };
+        }
+    }
+
+    // --dry-run: the prompts ran (so the flow is walked) but stop before any
+    // writes. Report the would-be scaffold and return success; the offer /
+    // install / git steps each have their own dry-run guard downstream.
+    if (options.dryRun === true) {
+        const what = choice.kind === "overlay" ? `the ${choice.framework} create-vite overlay` : `the ${choice.templateType} template`;
+
+        logWould(options.logger, `scaffold ${what} into ${target}`);
+
+        return { code: 0, files: [], target };
+    }
+
+    // From here we commit to writing into `target`. Record it so a Ctrl-C abort
+    // can reset it (a dir we created is removed; a pre-existing empty dir is
+    // emptied back out) — see `resetScaffoldOnCancel`.
+    recordTarget(target, targetPreExisted);
+
+    return choice.kind === "overlay"
+        ? scaffoldOverlayPath(options, choice.framework, name, target)
+        : scaffoldTemplatePath(options, choice.templateType, name, target);
+};
+
+/** Tracks the project directory a `lunora init` run creates, so a Ctrl-C abort can reset it. */
+interface ScaffoldCleanup {
+    target?: string;
+    targetPreExisted?: boolean;
+}
+
+/**
+ * Undo a partially-created scaffold after the user aborts (Ctrl-C): restore the
+ * target back to its pre-run state. A directory we created is removed outright; a
+ * directory that already existed (verified empty before we wrote into it) is
+ * emptied back out but kept. A no-op when nothing was created yet (cancel during
+ * the early prompts) or for in-place init (which never sets `cleanup.target`).
+ */
+const resetScaffoldOnCancel = (cleanup: ScaffoldCleanup, logger: Logger): void => {
+    const { target, targetPreExisted } = cleanup;
+
+    if (target === undefined || !existsSync(target)) {
+        return;
+    }
+
+    if (targetPreExisted === true) {
+        for (const entry of readdirSync(target)) {
+            rmSync(join(target, entry), { force: true, recursive: true });
+        }
+    } else {
+        rmSync(target, { force: true, recursive: true });
+    }
+
+    logger.info(`removed the partially-created project at ${target}`);
 };
 
 /**
@@ -638,33 +1462,112 @@ const scaffoldNewProject = async (options: InitCommandOptions, cwd: string): Pro
  * — offer to add auth + email via the registry. The offer never affects the
  * scaffold's exit code.
  */
+/** Run the scaffold step itself: in-place config, a `--dry-run` no-op, or a fresh-directory scaffold. */
+const runScaffoldStep = async (
+    options: InitCommandOptions,
+    cwd: string,
+    recordTarget: (target: string, preExisted: boolean) => void,
+): Promise<InitCommandResult> => {
+    if (options.inPlace !== true) {
+        return scaffoldNewProject(options, cwd, recordTarget);
+    }
+
+    if (options.dryRun === true) {
+        logWould(options.logger, `configure Lunora into ${cwd}`);
+
+        return { code: 0, files: [], target: cwd };
+    }
+
+    return runInPlaceInit(cwd, options.logger);
+};
+
+/**
+ * The post-scaffold success flow: offer the auth/email extras FIRST (they add
+ * deps + bindings to package.json), then install LAST so those newly-added deps
+ * are part of the single install. In-place init keeps its own per-framework
+ * wiring hints and never auto-installs an existing project.
+ */
+const runPostScaffold = async (options: InitCommandOptions, result: InitCommandResult, cwd: string): Promise<void> => {
+    await maybeOfferExtras(options, result.target);
+
+    const installedManager = options.inPlace === true ? undefined : await maybeOfferInstall(options, result.target);
+
+    if (options.inPlace !== true) {
+        await maybeOfferGit(options, result.target);
+
+        // Closing flourish + next steps + Luna's send-off, after the install so it's truly last.
+        await printNextSteps(basename(result.target), installedManager, isInsideMonorepo(cwd));
+        await emitMascot(options.logger);
+    }
+};
+
+/** `--ci`: drop a deploy pipeline into the scaffolded project (or `cwd` for in-place). Best-effort — never affects the exit code. */
+const scaffoldCiPipeline = (options: InitCommandOptions, result: InitCommandResult, cwd: string): void => {
+    if (result.code !== 0 || options.ci === undefined) {
+        return;
+    }
+
+    if (options.dryRun === true) {
+        logWould(options.logger, `scaffold a ${options.ci} CI deploy pipeline`);
+
+        return;
+    }
+
+    scaffoldCiWorkflow(options.inPlace === true ? cwd : result.target, options.ci, options.logger);
+};
+
 const runInitCommand = async (options: InitCommandOptions): Promise<InitCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
-    const result = options.inPlace === true ? runInPlaceInit(cwd, options.logger) : await scaffoldNewProject(options, cwd);
+    const cleanup: ScaffoldCleanup = {};
 
-    if (result.code === 0 && result.target !== "") {
-        await maybeOfferExtras(options, result.target);
+    let result: InitCommandResult;
+
+    try {
+        result = await runScaffoldStep(options, cwd, (target, preExisted) => {
+            cleanup.target = target;
+            cleanup.targetPreExisted = preExisted;
+        });
+
+        if (result.code === 0 && result.target !== "") {
+            // The scaffold succeeded and was announced ("Project initialized!").
+            // From here a Ctrl-C in the OPTIONAL post-scaffold offers (extras /
+            // install / git) must abort the offers but NOT delete the finished
+            // project — so stop tracking it for cleanup. Cleanup only fires for a
+            // scaffold interrupted mid-write (which throws before reaching here).
+            cleanup.target = undefined;
+
+            await runPostScaffold(options, result, cwd);
+        }
+    } catch (error) {
+        // The user pressed Ctrl-C mid-flow — reset anything we created, then abort
+        // cleanly with a friendly note (NOT the install/git failure path, which
+        // prints recovery steps instead).
+        if (error instanceof PromptCancelledError) {
+            resetScaffoldOnCancel(cleanup, options.logger);
+            process.stdout.write("\n  ✖  Setup cancelled — run `lunora init` again whenever you're ready. 🌙\n");
+
+            return { code: 130, files: [], target: "" };
+        }
+
+        throw error;
     }
 
-    // `--ci`: drop a deploy pipeline into the scaffolded project (or `cwd` for
-    // in-place init). Best-effort — never affects the scaffold exit code.
-    if (result.code === 0 && options.ci !== undefined) {
-        scaffoldCiWorkflow(options.inPlace === true ? cwd : result.target, options.ci, options.logger);
-    }
+    scaffoldCiPipeline(options, result, cwd);
 
     return result;
 };
 
-/** Narrow a raw `--template` value to a known {@link Template} (defaults to vite). */
+/** Narrow a raw `--template` value to a known {@link Template}. */
 const isTemplate = (value: unknown): value is Template =>
+    value === "analog" ||
     value === "astro" ||
     value === "next" ||
     value === "nuxt" ||
+    value === "react-router" ||
     value === "standalone" ||
     value === "sveltekit" ||
     value === "tanstack-start-react" ||
-    value === "tanstack-start-solid" ||
-    value === "vite";
+    value === "tanstack-start-solid";
 
 /** Narrow the `--ci` value to a {@link CiProvider}, warning (and ignoring it) on an unknown provider. */
 const resolveCiProvider = (raw: string | undefined, logger: Logger): CiProvider | undefined => {
@@ -683,24 +1586,30 @@ const resolveCiProvider = (raw: string | undefined, logger: Logger): CiProvider 
 
 /** `lunora init [name]` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<InitOptions> = defineHandler<InitOptions>(({ argument, cwd, logger, options }) => {
-    const templateRaw = options.template ?? "vite";
-    const template: Template = isTemplate(templateRaw) ? templateRaw : "vite";
+    // Leave `templateType` undefined when no `-t` was passed (or an unknown one
+    // was), so the scaffolder shows the interactive picker (TTY) / errors
+    // (non-TTY) / takes the React-overlay default rather than a stale template.
+    const templateType: Template | undefined = options.template !== undefined && isTemplate(options.template) ? options.template : undefined;
 
     return runInitCommand({
+        add: options.add,
         allowUnsafeSource: options.allowUnsafeSource === true,
         cwd,
         ci: resolveCiProvider(options.ci, logger),
+        dryRun: options.dryRun === true,
         from: options.from,
         inPlace: options.here === true,
         interactive: options.interactive === true ? true : undefined,
         logger,
         name: argument[0],
+        ref: options.ref,
         source: options.source,
-        templateType: template,
+        templateType,
+        vite: options.vite,
         yes: options.yes === true,
     });
 });
 
-export { execute, isTemplate };
+export { execute, isTemplate, resolveTemplateSource };
 export type { InitCommandOptions, InitCommandResult, Template };
 export { runInitCommand };

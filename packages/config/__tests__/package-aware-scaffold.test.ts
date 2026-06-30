@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "../src/package-secrets-registry";
-import { buildPackageSecretsBlock, ensureDevVarsExample, isPlaceholderValue } from "../src/scaffold-dev-variables";
+import { buildPackageSecretsBlock, ensureDevVariables, ensureDevVarsExample, isPlaceholderValue } from "../src/scaffold-dev-variables";
 
 /** Keys whose name implies a secret value — mirrors the scaffolder's SECRET_KEY regex. */
 const SECRET_KEY_PATTERN = /(?:KEY|PASSWORD|SECRET|TOKEN)$/u;
@@ -114,16 +114,24 @@ describe("packageSecretsRegistry", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("buildPackageSecretsBlock", () => {
-    it("returns empty string when no packages have secret requirements", () => {
+    it("contributes no package secrets when no packages have requirements (core token already present)", () => {
         expect.assertions(1);
 
-        expect(buildPackageSecretsBlock(["@lunora/runtime"], new Set())).toBe("");
+        // `LUNORA_ADMIN_TOKEN` is an always-included core secret; mark it present
+        // so this asserts only that the package itself contributes nothing.
+        expect(buildPackageSecretsBlock(["@lunora/runtime"], new Set(["LUNORA_ADMIN_TOKEN"]))).toBe("");
     });
 
-    it("returns empty string for an empty package list", () => {
+    it("contributes no package secrets for an empty package list (core token already present)", () => {
         expect.assertions(1);
 
-        expect(buildPackageSecretsBlock([], new Set())).toBe("");
+        expect(buildPackageSecretsBlock([], new Set(["LUNORA_ADMIN_TOKEN"]))).toBe("");
+    });
+
+    it("always emits the core LUNORA_ADMIN_TOKEN even with no package secrets", () => {
+        expect.assertions(1);
+
+        expect(buildPackageSecretsBlock([], new Set())).toContain("LUNORA_ADMIN_TOKEN=");
     });
 
     it("includes key=placeholder lines for each secret of the given packages", () => {
@@ -160,7 +168,8 @@ describe("buildPackageSecretsBlock", () => {
     it("returns empty string when all keys are already present", () => {
         expect.assertions(1);
 
-        const authKeys = new Set(secretsForPackages(["@lunora/auth"]).map((entry) => entry.key));
+        // Include the always-present core token so the block is genuinely empty.
+        const authKeys = new Set([...secretsForPackages(["@lunora/auth"]).map((entry) => entry.key), "LUNORA_ADMIN_TOKEN"]);
 
         expect(buildPackageSecretsBlock(["@lunora/auth"], authKeys)).toBe("");
     });
@@ -207,8 +216,8 @@ describe("ensureDevVarsExample", () => {
 
         const added = ensureDevVarsExample(dir, ["@lunora/auth"]);
 
-        // AUTH_SECRET was already there; only AUTH_URL should be added.
-        expect(added).toStrictEqual(["AUTH_URL"]);
+        // AUTH_SECRET was already there; the core admin token + AUTH_URL are added.
+        expect(added).toStrictEqual(["LUNORA_ADMIN_TOKEN", "AUTH_URL"]);
 
         const content = readFileSync(join(dir, ".dev.vars.example"), "utf8");
 
@@ -236,9 +245,9 @@ describe("ensureDevVarsExample", () => {
     it("returns an empty array when all secrets are already present", () => {
         expect.assertions(1);
 
-        // Pre-populate with all auth entries.
+        // Pre-populate with all auth entries plus the always-present core token.
         const authEntries = secretsForPackages(["@lunora/auth"]);
-        const existing = `${authEntries.map((entry) => `${entry.key}="${entry.placeholderValue}"`).join("\n")}\n`;
+        const existing = `LUNORA_ADMIN_TOKEN="x"\n${authEntries.map((entry) => `${entry.key}="${entry.placeholderValue}"`).join("\n")}\n`;
 
         writeFileSync(join(dir, ".dev.vars.example"), existing, "utf8");
 
@@ -261,14 +270,14 @@ describe("ensureDevVarsExample", () => {
         expect(content).toContain("AUTH_SECRET=");
     });
 
-    it("produces no entries for packages with no registered secrets", () => {
+    it("emits only the core LUNORA_ADMIN_TOKEN for packages with no registered secrets", () => {
         expect.assertions(2);
 
         const added = ensureDevVarsExample(dir, ["@lunora/runtime", "@lunora/client"]);
 
-        expect(added).toStrictEqual([]);
-        // No file created — nothing to write.
-        expect(existsSync(join(dir, ".dev.vars.example"))).toBe(false);
+        // The packages contribute nothing, but the always-present core token is written.
+        expect(added).toStrictEqual(["LUNORA_ADMIN_TOKEN"]);
+        expect(existsSync(join(dir, ".dev.vars.example"))).toBe(true);
     });
 
     it("never writes a real secret value — secret-keyed entries have placeholder values", () => {
@@ -308,5 +317,55 @@ describe("ensureDevVarsExample", () => {
 
         expect(content).toMatch(/^#.+/mu);
         expect(content).toContain("# Docs: https://lunora.sh/docs/packages/auth");
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// End-to-end: example → real .dev.vars carries the core admin token
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("dev admin-token end-to-end", () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "lunora-devvars-e2e-"));
+    });
+
+    afterEach(() => {
+        rmSync(dir, { force: true, recursive: true });
+    });
+
+    /**
+     * Regression guard for the studio login gate appearing in dev. `lunora add`
+     * writes `.dev.vars.example` (the core `LUNORA_ADMIN_TOKEN` is always
+     * included), then the dev flow scaffolds the real `.dev.vars` from it with
+     * the secret auto-filled. The `@lunora/vite` studio host reads that token to
+     * skip its login page — so this whole pipeline MUST carry it through, even
+     * for a project that pulled in NO add-on packages.
+     */
+    it("scaffolds a real .dev.vars with a filled admin token from an example with no add-on packages", async () => {
+        expect.assertions(3);
+
+        // 1. `lunora add` (no add-on packages) — only the core token is required.
+        const added = ensureDevVarsExample(dir, []);
+
+        expect(added).toStrictEqual(["LUNORA_ADMIN_TOKEN"]);
+
+        // 2. dev scaffolds the real `.dev.vars` from the example, auto-filling secrets.
+        const result = await ensureDevVariables({
+            confirm: async () => true,
+            cwd: dir,
+            info: () => undefined,
+            randomHex: (bytes) => "a".repeat(bytes * 2),
+        });
+
+        expect(result.generatedKeys).toContain("LUNORA_ADMIN_TOKEN");
+
+        const devVars = readFileSync(join(dir, ".dev.vars"), "utf8");
+
+        // The token is present AND filled with a real generated value (the 64-char
+        // hex), not left as a placeholder — a placeholder/empty token would
+        // re-trigger the studio login gate in dev.
+        expect(devVars).toContain(`LUNORA_ADMIN_TOKEN="${"a".repeat(64)}"`);
     });
 });

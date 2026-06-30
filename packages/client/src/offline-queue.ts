@@ -11,6 +11,22 @@ interface QueuedMutation<T = unknown> {
      * signed out). Absent on hydrated legacy records, which replay ambiently.
      */
     readonly identity?: string | null;
+
+    /**
+     * `true` when a live caller is still awaiting this write's `mutation()`
+     * Promise; `false`/absent for a write restored from durable storage after a
+     * reload (its original awaiter is gone). Carried so terminal-verdict
+     * observers can distinguish "the caller already saw this" from "nothing else
+     * will report this". Maps to the public `MutationSettledEvent.hadAwaiter`.
+     */
+    liveAwaiter?: boolean;
+
+    /**
+     * Invoked on a successful replay with the server's echoed commit CDC cursor,
+     * so a live per-call optimistic layer drops gaplessly once a frame reaches it.
+     * Absent on hydrated records (the optimistic write lived in a prior session).
+     */
+    readonly onCommit?: (commitCursor: number | undefined) => void;
     /** Rejects if the mutation can no longer be replayed. */
     readonly reject: (error: unknown) => void;
     /** Resolves once the mutation has been replayed against the server. */
@@ -18,8 +34,26 @@ interface QueuedMutation<T = unknown> {
     readonly shardKey?: string;
 }
 
+/**
+ * Invoked when the queue itself discards an entry on overflow (capacity
+ * eviction), so the client can surface the dropped write on its
+ * terminal-verdict observer even when the entry has no live awaiter (a hydrated
+ * record). The `error` carries the `OFFLINE_QUEUE_OVERFLOW` code.
+ */
+type EvictHandler = (entry: QueuedMutation, error: Error & { code?: string }) => void;
+
 let idCounter = 0;
 
+/**
+ * A process-unique id, used both per-mutation and as the fallback `clientId`. It
+ * MUST be globally unique: the server scopes a custom mutator's replay watermark
+ * by `(verifiedIdentity, clientId)`, and an anonymous push has no verified
+ * identity — so two anonymous clients that collide on `clientId` would share one
+ * watermark namespace, letting one stall/suppress the other's ordered mutations.
+ * `crypto.randomUUID` covers every modern runtime; the fallback still mixes
+ * crypto-quality (or `Math.random`) entropy with the timestamp + counter so it
+ * can't collide across two clients started in the same millisecond.
+ */
 const nextId = (): string => {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
         return crypto.randomUUID();
@@ -27,7 +61,13 @@ const nextId = (): string => {
 
     idCounter += 1;
 
-    return `m_${Date.now().toString(36)}_${idCounter.toString(36)}`;
+    const entropy =
+        typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function"
+            ? [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+            : // eslint-disable-next-line sonarjs/pseudo-random -- non-cryptographic uniqueness entropy, not a security token; only reached when neither crypto.randomUUID nor crypto.getRandomValues exists
+              Math.random().toString(16).slice(2, 12);
+
+    return `m_${Date.now().toString(36)}_${idCounter.toString(36)}_${entropy}`;
 };
 
 /**
@@ -71,13 +111,16 @@ class OfflineQueue {
 
     private readonly persistence: PersistenceAdapter | undefined;
 
+    private readonly onEvict: EvictHandler | undefined;
+
     private readonly items: QueuedMutation[] = [];
 
-    public constructor(options: OfflineQueueOptions = {}, persistence?: PersistenceAdapter) {
+    public constructor(options: OfflineQueueOptions = {}, persistence?: PersistenceAdapter, onEvict?: EvictHandler) {
         this.maxItems = options.maxItems ?? 1000;
         this.queueBeforeFirstConnect = options.queueBeforeFirstConnect ?? false;
         this.onPersistenceError = options.onPersistenceError;
         this.persistence = persistence;
+        this.onEvict = onEvict;
     }
 
     public get size(): number {
@@ -110,6 +153,10 @@ class OfflineQueue {
 
                 (error as Error & { code?: string }).code = "OFFLINE_QUEUE_OVERFLOW";
                 dropped.reject(error);
+                // Also surface on the client's terminal-verdict observer: a
+                // hydrated entry's `reject` is a no-op, so without this an
+                // overflow eviction would silently drop a durable write.
+                this.onEvict?.(dropped, error);
             }
         }
     }

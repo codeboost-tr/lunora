@@ -18,7 +18,10 @@
         "lint:secrets": "secretlint **/*",
         "lint:types": "fumadocs-mdx && tsc --project tsconfig.json --noEmit",
         "serve": "vite preview",
-        "start": "node .output/server/index.mjs"
+        "start": "node .output/server/index.mjs",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
         "@babel/core": "catalog:web",
@@ -29,6 +32,7 @@
         "@radix-ui/react-presence": "catalog:web",
         "@radix-ui/react-slot": "catalog:web",
         "@react-three/fiber": "catalog:web",
+        "@resvg/resvg-wasm": "2.6.2",
         "@rolldown/plugin-babel": "catalog:web",
         "@tailwindcss/vite": "catalog:web",
         "@tanstack/react-router": "catalog:web",
@@ -68,6 +72,7 @@
         "react-hook-inview": "catalog:web",
         "react-icon-cloud": "catalog:web",
         "react-remove-scroll": "catalog:web",
+        "satori": "0.26.0",
         "shiki": "catalog:web",
         "tailwind-merge": "catalog:web",
         "tailwindcss": "catalog:web",
@@ -103,6 +108,7 @@
         "eslint-plugin-testing-library": "catalog:web",
         "eslint-plugin-validate-jsx-nesting": "catalog:web",
         "eslint-plugin-zod": "catalog:web",
+        "fallow": "catalog:lint",
         "happy-dom": "catalog:web",
         "prettier": "catalog:web",
         "rimraf": "catalog:web",

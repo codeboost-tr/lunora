@@ -91,7 +91,9 @@ describe("queryCtx.storage / MutationCtx.storage", () => {
             auth: { getIdentity: async () => null, userId: null },
             db: {} as QueryContext["db"],
             log: {} as QueryContext["log"],
+            now: 0,
             runQuery: (async () => undefined) as unknown as QueryContext["runQuery"],
+            secrets: { get: async () => "secret" },
             storage,
             vectors: {} as QueryContext["vectors"],
         } satisfies QueryContext;

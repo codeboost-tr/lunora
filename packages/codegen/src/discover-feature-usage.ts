@@ -21,29 +21,35 @@ import { listLunoraSourceFiles } from "./discover-functions";
  * {@link buildStudioFeatures}.
  */
 interface FeatureUsage {
+    /** A `lunora/` source imports `@lunora/cloudflare-access` or reads `ctx.access`. */
+    access: boolean;
     /** A `lunora/` source imports `@lunora/ai` or reads `ctx.ai`. */
     ai: boolean;
-    /** A `lunora/` source imports `@lunora/analytics` or reads `ctx.analytics`. */
+    /** A `lunora/` source imports `@lunora/bindings/analytics` or reads `ctx.analytics`. */
     analytics: boolean;
     /** A `lunora/` source imports `@lunora/browser` or reads `ctx.browser`. */
     browser: boolean;
+    /** A `lunora/` source imports `@lunora/flags` or reads `ctx.flags`. */
+    flags: boolean;
     /** A `lunora/` source imports `@lunora/hyperdrive` or reads `ctx.sql`. */
     hyperdrive: boolean;
-    /** A `lunora/` source imports `@lunora/images` or reads `ctx.images`. */
+    /** A `lunora/` source imports `@lunora/bindings/images` or reads `ctx.images`. */
     images: boolean;
-    /** A `lunora/` source imports `@lunora/kv` or reads `ctx.kv`. */
+    /** A `lunora/` source imports `@lunora/bindings/kv` or reads `ctx.kv`. */
     kv: boolean;
     /** A `lunora/` source imports `@lunora/mail`. */
     mail: boolean;
     /** A `lunora/` source imports `@lunora/payment` or reads `ctx.payments`. */
     payments: boolean;
-    /** A `lunora/` source imports `@lunora/pipelines` or reads `ctx.pipelines`. */
+    /** A `lunora/` source imports `@lunora/bindings/pipelines` or reads `ctx.pipelines`. */
     pipelines: boolean;
+    /** A `lunora/` source imports `@lunora/bindings/r2sql` or reads `ctx.r2sql`. */
+    r2sql: boolean;
     /** A source imports `@lunora/scheduler` or reads `ctx.scheduler`. */
     scheduler: boolean;
     /** A source imports `@lunora/storage` or reads `ctx.storage`. */
     storage: boolean;
-    /** A source imports `@lunora/vectors` or reads `ctx.vectors`. */
+    /** A source imports `@lunora/bindings/vectors` or reads `ctx.vectors`. */
     vectors: boolean;
     /** A source imports `@lunora/workflow` or reads `ctx.workflows`. */
     workflows: boolean;
@@ -58,18 +64,28 @@ interface FeatureProbe {
 }
 
 const PROBES: Record<keyof FeatureUsage, FeatureProbe> = {
+    // The middleware (`accessContext()` / `accessRoles()`) imports the `/context`
+    // and `/roles` subpaths, NOT the bare `@lunora/cloudflare-access` specifier —
+    // so the per-procedure middleware never trips the global `ctx.access` wiring.
+    // A handler reading `ctx.access` is the signal that wires it onto every ctx.
+    access: { contextProperty: "access", moduleSpecifier: "@lunora/cloudflare-access" },
     ai: { contextProperty: "ai", moduleSpecifier: "@lunora/ai" },
-    analytics: { contextProperty: "analytics", moduleSpecifier: "@lunora/analytics" },
+    analytics: { contextProperty: "analytics", moduleSpecifier: "@lunora/bindings/analytics" },
     browser: { contextProperty: "browser", moduleSpecifier: "@lunora/browser" },
+    flags: { contextProperty: "flags", moduleSpecifier: "@lunora/flags" },
     hyperdrive: { contextProperty: "sql", moduleSpecifier: "@lunora/hyperdrive" },
-    images: { contextProperty: "images", moduleSpecifier: "@lunora/images" },
-    kv: { contextProperty: "kv", moduleSpecifier: "@lunora/kv" },
+    images: { contextProperty: "images", moduleSpecifier: "@lunora/bindings/images" },
+    kv: { contextProperty: "kv", moduleSpecifier: "@lunora/bindings/kv" },
     mail: { moduleSpecifier: "@lunora/mail" },
     payments: { contextProperty: "payments", moduleSpecifier: "@lunora/payment" },
-    pipelines: { contextProperty: "pipelines", moduleSpecifier: "@lunora/pipelines" },
+    // Pipelines is its own `@lunora/bindings/pipelines` subpath (distinct from
+    // `/analytics`), so a real import is a clean signal that won't be flipped by a
+    // plain analytics import; `ctx.pipelines` reads flip it too.
+    pipelines: { contextProperty: "pipelines", moduleSpecifier: "@lunora/bindings/pipelines" },
+    r2sql: { contextProperty: "r2sql", moduleSpecifier: "@lunora/bindings/r2sql" },
     scheduler: { contextProperty: "scheduler", moduleSpecifier: "@lunora/scheduler" },
     storage: { contextProperty: "storage", moduleSpecifier: "@lunora/storage" },
-    vectors: { contextProperty: "vectors", moduleSpecifier: "@lunora/vectors" },
+    vectors: { contextProperty: "vectors", moduleSpecifier: "@lunora/bindings/vectors" },
     workflows: { contextProperty: "workflows", moduleSpecifier: "@lunora/workflow" },
 };
 
@@ -86,6 +102,8 @@ interface StudioFeatureSignals {
     cronCount: number;
     /** The `@lunora/*` packages this app depends on (from its `package.json`). */
     dependencies: ReadonlySet<string>;
+    /** Number of declared queues — any `defineQueue` means the queues page is relevant. */
+    queueCount: number;
     /** Number of tables carrying a scalar `v.storage()` column — drives the file browser even with no `ctx.storage` use. */
     storageColumnCount: number;
     /** Number of declared storage access rules. */
@@ -135,15 +153,18 @@ const readsContextProperty = (sourceFile: SourceFile, property: string): boolean
  */
 const discoverFeatureUsage = (project: Project, lunoraDirectory: string): FeatureUsage => {
     const usage: FeatureUsage = {
+        access: false,
         ai: false,
         analytics: false,
         browser: false,
+        flags: false,
         hyperdrive: false,
         images: false,
         kv: false,
         mail: false,
         payments: false,
         pipelines: false,
+        r2sql: false,
         scheduler: false,
         storage: false,
         vectors: false,
@@ -192,11 +213,13 @@ const discoverFeatureUsage = (project: Project, lunoraDirectory: string): Featur
  */
 const buildStudioFeatures = (usage: FeatureUsage, signals: StudioFeatureSignals): StudioFeaturesResult => {
     return {
+        flags: usage.flags || signals.dependencies.has("@lunora/flags"),
         mail: usage.mail || signals.dependencies.has("@lunora/mail"),
         payments: usage.payments || signals.dependencies.has("@lunora/payment"),
+        queues: signals.queueCount > 0 || signals.dependencies.has("@lunora/queue"),
         scheduler: usage.scheduler || signals.cronCount > 0 || signals.dependencies.has("@lunora/scheduler"),
         storage: usage.storage || signals.storageRuleCount > 0 || signals.storageColumnCount > 0 || signals.dependencies.has("@lunora/storage"),
-        vectors: usage.vectors || signals.vectorIndexCount > 0 || signals.dependencies.has("@lunora/vectors"),
+        vectors: usage.vectors || signals.vectorIndexCount > 0 || signals.dependencies.has("@lunora/bindings/vectors"),
         workflows: usage.workflows || signals.workflowCount > 0 || signals.dependencies.has("@lunora/workflow"),
     };
 };

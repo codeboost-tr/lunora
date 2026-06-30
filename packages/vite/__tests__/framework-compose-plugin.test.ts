@@ -9,8 +9,12 @@
  * plus assert the emitted source routes `/_lunora/*` to Lunora and falls
  * through to the framework handler.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { Plugin } from "vite";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import type { DetectedFramework, FrameworkClass } from "../src/detect-framework";
 import {
@@ -49,12 +53,17 @@ const callResolveId = (plugin: Plugin, id: string): unknown => {
     return run?.call({} as never, id, undefined, {} as never);
 };
 
-/** Call a plugin's `load` hook regardless of whether it is a fn or `{ handler }`. */
-const callLoad = (plugin: Plugin, id: string): unknown => {
+/**
+ * Call a plugin's `load` hook regardless of whether it is a fn or `{ handler }`.
+ * Vite 8 always runs hooks within an environment context; the worker virtual is
+ * emitted in every non-"client" environment, so the harness defaults to `"ssr"`
+ * (the real-entry path) and callers pass an explicit name when they care.
+ */
+const callLoad = (plugin: Plugin, id: string, environment = "ssr"): unknown => {
     const hook = plugin.load;
     const run = typeof hook === "function" ? hook : hook?.handler;
 
-    return run?.call({} as never, id, undefined as never);
+    return run?.call({ environment: { name: environment } } as never, id, undefined as never);
 };
 
 describe("framework-compose-plugin", () => {
@@ -113,6 +122,23 @@ describe("framework-compose-plugin", () => {
             expect(code).toContain('"/workspace/app/lunora/_generated/functions"');
             expect(code).toContain("createShardDO()");
             expect(code).toContain("shardDO: env.SHARD");
+        });
+
+        it("emits a worker-free stub in the client environment but the real entry in the worker environment", () => {
+            expect.hasAssertions();
+
+            const plugin = frameworkComposePlugin(baseOptions(), context("react-router", "A"));
+
+            // Browser environment: a stub with none of the worker-only runtime, so
+            // an accidental client import can't pull worker code into the bundle.
+            const clientSource = callLoad(plugin, RESOLVED_LUNORA_WORKER_ID, "client") as string;
+
+            expect(clientSource).not.toContain("composeWorker(");
+            expect(clientSource).not.toContain("createShardDO");
+
+            // Worker environment (named after the worker, not "client"): the real
+            // composed entry.
+            expect(callLoad(plugin, RESOLVED_LUNORA_WORKER_ID, "my-worker")).toContain("composeWorker(");
         });
 
         it("honours a custom generatedDir in the emitted imports", () => {
@@ -194,6 +220,73 @@ describe("framework-compose-plugin", () => {
             const code = buildWorkerEntrySource("tanstack-start", "./lunora/_generated", true);
 
             expect(code).toContain('export * from "./lunora/_generated/containers"');
+        });
+
+        it("imports the runtime from the granular `@lunora/runtime` by default", () => {
+            expect.hasAssertions();
+
+            const code = buildWorkerEntrySource("tanstack-start", "./lunora/_generated");
+
+            expect(code).toContain('import { composeWorker } from "@lunora/runtime"');
+        });
+
+        it("imports the runtime via the umbrella subpath when the project uses `lunorash`", () => {
+            expect.hasAssertions();
+
+            // A `lunorash`-only install (the starter-template default) does not expose
+            // the bare `@lunora/runtime` specifier, so the composed worker must reach
+            // the runtime through the umbrella subpath instead.
+            const code = buildWorkerEntrySource("tanstack-start", "./lunora/_generated", false, true);
+
+            expect(code).toContain('import { composeWorker } from "lunorash/runtime"');
+            expect(code).not.toContain('from "@lunora/runtime"');
+        });
+    });
+
+    describe("umbrella-aware runtime import (scaffolded project)", () => {
+        // Regression for the dev-server boot failure
+        // (`Cannot find module '@lunora/runtime' imported from 'virtual:lunora/worker'`):
+        // a `lunorash`-only install — the starter-template default — cannot resolve the
+        // bare `@lunora/runtime`, so the composed worker must reach the runtime through
+        // the umbrella subpath. This drives the REAL plugin path (`projectUsesUmbrella`
+        // reading an actual scaffolded `package.json`), exactly as a project boot would,
+        // so a regression in the detection — not just the pure emitter — is caught.
+        const dirs: string[] = [];
+
+        const scaffold = (pkg: Record<string, unknown>): string => {
+            const dir = mkdtempSync(join(tmpdir(), "lunora-compose-"));
+
+            writeFileSync(join(dir, "package.json"), JSON.stringify(pkg));
+            dirs.push(dir);
+
+            return dir;
+        };
+
+        afterAll(() => {
+            for (const dir of dirs) {
+                rmSync(dir, { force: true, recursive: true });
+            }
+        });
+
+        it("imports the runtime via `lunorash/runtime` when the scaffolded project depends on the umbrella", () => {
+            expect.hasAssertions();
+
+            const projectRoot = scaffold({ dependencies: { lunorash: "^1.0.0" }, name: "umbrella-app" });
+            const plugin = frameworkComposePlugin(baseOptions({ projectRoot }), context("tanstack-start", "A"));
+            const code = callLoad(plugin, RESOLVED_LUNORA_WORKER_ID) as string;
+
+            expect(code).toContain('import { composeWorker } from "lunorash/runtime"');
+            expect(code).not.toContain('from "@lunora/runtime"');
+        });
+
+        it("imports the granular `@lunora/runtime` when the scaffolded project uses scoped packages", () => {
+            expect.hasAssertions();
+
+            const projectRoot = scaffold({ dependencies: { "@lunora/server": "^1.0.0" }, name: "granular-app" });
+            const plugin = frameworkComposePlugin(baseOptions({ projectRoot }), context("tanstack-start", "A"));
+            const code = callLoad(plugin, RESOLVED_LUNORA_WORKER_ID) as string;
+
+            expect(code).toContain('import { composeWorker } from "@lunora/runtime"');
         });
     });
 });

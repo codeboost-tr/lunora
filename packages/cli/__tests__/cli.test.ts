@@ -213,11 +213,14 @@ describe("lunora CLI entry", () => {
             expect(existsSync(join(target, "vite.config.ts"))).toBe(false);
         });
 
-        it("default template (no `-t` flag) is vite", async () => {
+        it("default (no `-t`, no `--vite`) with `--yes` scaffolds the React overlay", async () => {
             expect.assertions(2);
 
+            // No `-t`/`--vite` → the React create-vite overlay is the default;
+            // `--yes` opts into it rather than erroring. (Fetches create-vite, so
+            // this one exercises the network path, unlike the `--from` tests.)
             const code = await runCli({
-                argv: ["init", "argv_default", "--from", templatesRoot],
+                argv: ["init", "argv_default", "--from", templatesRoot, "--yes"],
                 cwd: workdir,
             });
 
@@ -226,6 +229,18 @@ describe("lunora CLI entry", () => {
             const target = join(workdir, "argv_default");
 
             expect(existsSync(join(target, "vite.config.ts"))).toBe(true);
+        });
+
+        it("non-interactive init without `-t` or `--yes` errors instead of guessing a template", async () => {
+            expect.assertions(2);
+
+            const code = await runCli({
+                argv: ["init", "argv_no_template", "--from", templatesRoot],
+                cwd: workdir,
+            });
+
+            expect(code).toBe(1);
+            expect(existsSync(join(workdir, "argv_no_template"))).toBe(false);
         });
     });
 });

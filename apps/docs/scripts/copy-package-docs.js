@@ -46,16 +46,14 @@ const CATEGORY_CONFIG = {
             "mail",
             "storage",
             "scheduler",
+            "queue",
             "container",
             "ai",
-            "vectors",
+            "bindings",
             "ratelimit",
             "mcp",
             "hyperdrive",
             "payment",
-            "kv",
-            "images",
-            "analytics",
             "browser",
             "seed",
             "workflow",
@@ -415,20 +413,44 @@ async function rewriteDocsLinks(destPath, pkgName, pkgRoot) {
             const original = await fs.readFile(fullPath, "utf8");
             let content = original;
 
-            // Rewrite /docs/ links (markdown syntax)
-            content = content.replaceAll(/(\[.*?\]\()\/docs\/(?!packages\/)(.*?\))/g, (match, prefix, restPath) => {
-                if (restPath.startsWith(`${pkgName}/`) || restPath.startsWith(`${pkgName})`)) {
-                    return `${prefix}/docs/packages/${restPath}`;
+            // Rewrite /docs/ links (markdown syntax). Only re-home a /docs/<x> link under
+            // this package when <x> is actually a page inside the package; otherwise it's a
+            // cross-section link to a top-level doc route (/docs/concepts, /docs/architecture,
+            // …) and must be left intact — rewriting it would create a dead path that the
+            // broken-link pass then strips to plain text.
+            content = content.replaceAll(/(\[.*?\]\()\/docs\/(?!packages\/)(.*?)(\))/g, (match, prefix, restPath, close) => {
+                if (restPath.startsWith(`${pkgName}/`) || restPath === pkgName) {
+                    return `${prefix}/docs/packages/${restPath}${close}`;
                 }
-                return `${prefix}/docs/packages/${pkgName}/${restPath}`;
+                const cleanPath = restPath.replace(/#.*$/, "").replace(/\/$/, "");
+                const resolved = path.join(pkgRoot, cleanPath);
+                if (
+                    existsSync(`${resolved}.mdx`) ||
+                    existsSync(`${resolved}.md`) ||
+                    existsSync(path.join(resolved, "index.mdx")) ||
+                    existsSync(path.join(resolved, "index.md"))
+                ) {
+                    return `${prefix}/docs/packages/${pkgName}/${restPath}${close}`;
+                }
+                return match;
             });
 
-            // Rewrite /docs/ links (JSX href syntax)
+            // Rewrite /docs/ links (JSX href syntax) — same package-vs-cross-section guard.
             content = content.replaceAll(/href="\/docs\/(?!packages\/)(.*?)"/g, (match, restPath) => {
                 if (restPath.startsWith(`${pkgName}/`) || restPath === pkgName) {
                     return `href="/docs/packages/${restPath}"`;
                 }
-                return `href="/docs/packages/${pkgName}/${restPath}"`;
+                const cleanPath = restPath.replace(/#.*$/, "").replace(/\/$/, "");
+                const resolved = path.join(pkgRoot, cleanPath);
+                if (
+                    existsSync(`${resolved}.mdx`) ||
+                    existsSync(`${resolved}.md`) ||
+                    existsSync(path.join(resolved, "index.mdx")) ||
+                    existsSync(path.join(resolved, "index.md"))
+                ) {
+                    return `href="/docs/packages/${pkgName}/${restPath}"`;
+                }
+                return match;
             });
 
             // Rewrite root-relative links (e.g. /usage/foo, /usage#anchor) that match existing package docs (markdown syntax)
@@ -753,7 +775,58 @@ async function copyRootMarkdown() {
     }
 }
 
-Promise.all([main(), copyRootMarkdown()]).catch((error) => {
+/**
+ * Copies each package's generated CHANGELOG.md into
+ * src/content/changelogs/<slug>.md (with a `title` frontmatter naming the
+ * package) so the changelog route can bundle and render every package's
+ * release notes. Packages without a CHANGELOG.md (not yet released) are
+ * skipped. The destination dir is gitignored — these are build artifacts.
+ */
+async function copyChangelogs() {
+    const destDir = path.join(__dirname, "..", "src", "content", "changelogs");
+    await fs.mkdir(destDir, { recursive: true });
+
+    const entries = await fs.readdir(PACKAGES_DIR, { withFileTypes: true });
+    let copied = 0;
+
+    for (const entry of entries) {
+        if (!entry.isDirectory()) {
+            continue;
+        }
+
+        const changelogPath = path.join(PACKAGES_DIR, entry.name, "CHANGELOG.md");
+
+        if (!existsSync(changelogPath)) {
+            continue;
+        }
+
+        const slug = await slugForPackageDir(entry.name);
+
+        let npmName = slug;
+
+        try {
+            const pkgJson = JSON.parse(await fs.readFile(path.join(PACKAGES_DIR, entry.name, "package.json"), "utf8"));
+            npmName = pkgJson.name ?? slug;
+        } catch {
+            // ignore — fall back to the slug as the display title
+        }
+
+        const body = await fs.readFile(changelogPath, "utf8");
+
+        // The page already renders the package name as a section title, so drop
+        // the redundant "## @scope/name " prefix from each version heading,
+        // leaving just "## 1.2.3 (date)".
+        const trimmed = body.replaceAll(`# ${npmName} `, "# ");
+        const frontmatter = `---\ntitle: "${npmName}"\n---\n\n`;
+
+        await fs.writeFile(path.join(destDir, `${slug}.md`), frontmatter + trimmed);
+        copied += 1;
+    }
+
+    console.log(`Copied ${copied} package changelog(s) → src/content/changelogs`);
+}
+
+Promise.all([main(), copyRootMarkdown(), copyChangelogs()]).catch((error) => {
     console.error("Fatal error:", error);
     process.exit(1);
 });

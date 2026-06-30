@@ -1,0 +1,77 @@
+## @lunora/nuxt [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.10...%40lunora%2Fnuxt%401.0.0-alpha.11) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.9
+
+## @lunora/nuxt [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.9...%40lunora%2Fnuxt%401.0.0-alpha.10) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.8
+
+## @lunora/nuxt [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.8...%40lunora%2Fnuxt%401.0.0-alpha.9) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.7
+
+## @lunora/nuxt [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.7...%40lunora%2Fnuxt%401.0.0-alpha.8) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.6
+
+## @lunora/nuxt [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.6...%40lunora%2Fnuxt%401.0.0-alpha.7) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.5
+
+## @lunora/nuxt [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.5...%40lunora%2Fnuxt%401.0.0-alpha.6) (2026-06-29)
+
+## @lunora/nuxt [1.0.0-alpha.5](https://github.com/anolilab/lunora/compare/%40lunora%2Fnuxt%401.0.0-alpha.4...%40lunora%2Fnuxt%401.0.0-alpha.5) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.4
+
+## @lunora/nuxt [1.0.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.3...@lunora/nuxt@1.0.0-alpha.4) (2026-06-27)
+
+### Features
+
+* **queue:** add queues, pipelines, secrets bindings + studio queues page ([#30](https://github.com/anolilab/lunora/issues/30)) ([131460c](https://github.com/anolilab/lunora/commit/131460c5826f2ef600fa0ef81248ede91835dd0c)), closes [#29](https://github.com/anolilab/lunora/issues/29) [#31](https://github.com/anolilab/lunora/issues/31) [visulima#714](https://github.com/visulima/visulima/issues/714)
+
+### Miscellaneous Chores
+
+* update our og pacakge image ([63e6811](https://github.com/anolilab/lunora/commit/63e6811e2dfb94bc2cc38c05292b527e884660b5))
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.3
+
+## @lunora/nuxt [1.0.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.2...@lunora/nuxt@1.0.0-alpha.3) (2026-06-24)
+
+
+### Dependencies
+
+* **@lunora/client:** upgraded to 1.0.0-alpha.2
+
+## @lunora/nuxt [1.0.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.1...@lunora/nuxt@1.0.0-alpha.2) (2026-06-23)
+
+### Bug Fixes
+
+* **nuxt:** build with @nuxt/module-builder so dist/runtime ships ([878a5f2](https://github.com/anolilab/lunora/commit/878a5f2e7de91b0c797b2ed7d746bda6cb736357))
+
+## @lunora/nuxt 1.0.0-alpha.1 (2026-06-23)
+
+### Features
+
+* **nuxt:** add @lunora/nuxt single-worker module ([39f611b](https://github.com/anolilab/lunora/commit/39f611b57f03951c4cdaf50b81c28526fa06ed4d))

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/config",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.32",
     "description": "Internal shared CLI + Vite config layer for Lunora: wrangler.jsonc validation, binding inference, and .dev.vars scaffolding",
     "keywords": [
         "bindings",
@@ -25,7 +25,7 @@
         "directory": "packages/config"
     },
     "files": [
-        "dist",
+        "./dist",
         "__assets__",
         "README.md",
         "LICENSE.md"
@@ -46,6 +46,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -55,26 +58,33 @@
         "lint:prettier:fix": "prettier --write .",
         "lint:types": "tsc --noEmit",
         "test": "vitest run",
-        "test:coverage": "vitest run --coverage"
+        "test:coverage": "vitest run --coverage",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/codegen": "workspace:*",
-        "@lunora/container": "workspace:*",
-        "@lunora/seed": "workspace:*",
+        "@lunora/codegen": "1.0.0-alpha.19",
+        "@lunora/container": "1.0.0-alpha.5",
+        "@lunora/seed": "1.0.0-alpha.7",
+        "@visulima/colorize": "2.0.0-alpha.14",
+        "dockerode": "catalog:tooling",
         "es-module-lexer": "catalog:vite",
         "jsonc-parser": "catalog:vite",
         "ts-morph": "catalog:tooling"
     },
     "devDependencies": {
+        "@types/dockerode": "catalog:types",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },
     "peerDependencies": {
-        "@lunora/studio": "workspace:*"
+        "@lunora/studio": "1.0.0-alpha.18"
     },
     "peerDependenciesMeta": {
         "@lunora/studio": {

@@ -22,19 +22,24 @@ import hardcodedSecret from "./lints/static/hardcoded-secret";
 import hyperdriveOutsideAction from "./lints/static/hyperdrive-outside-action";
 import indexReferencesUnknownField from "./lints/static/index-references-unknown-field";
 import maskUncoveredPiiColumn from "./lints/static/mask-uncovered-pii-column";
+import mutatorFullRowReplace from "./lints/static/mutator-full-row-replace";
 import nondeterministicQueryMutation from "./lints/static/nondeterministic-query-mutation";
 import policyReferencesUnknownTable from "./lints/static/policy-references-unknown-table";
 import publicArgumentUsesAny from "./lints/static/public-argument-uses-any";
 import publicMutationWithoutRatelimit from "./lints/static/public-mutation-without-ratelimit";
+import r2sqlOutsideAction from "./lints/static/r2sql-outside-action";
 import relationReferencesUnknownField from "./lints/static/relation-references-unknown-field";
 import relationReferencesUnknownTable from "./lints/static/relation-references-unknown-table";
 import rlsUncoveredTable from "./lints/static/rls-uncovered-table";
+import shapeTargetsGlobalTable from "./lints/static/shape-targets-global-table";
+import shapeUnknownTable from "./lints/static/shape-unknown-table";
 import sqlInjectionRisk from "./lints/static/sql-injection-risk";
 import tableWithoutInsert from "./lints/static/table-without-insert";
 import unboundedStringArgument from "./lints/static/unbounded-string-argument";
 import unindexedForeignKey from "./lints/static/unindexed-foreign-key";
 import unindexedRelationTarget from "./lints/static/unindexed-relation-target";
 import userCreatingMutationWithoutCaptcha from "./lints/static/user-creating-mutation-without-captcha";
+import workflowDuplicateStepName from "./lints/static/workflow-duplicate-step-name";
 import workflowUnknownTarget from "./lints/static/workflow-unknown-target";
 import workflowUnused from "./lints/static/workflow-unused";
 import type { Finding, Lint, LintContext, LintSource } from "./types";
@@ -63,29 +68,37 @@ export { default as hardcodedSecret } from "./lints/static/hardcoded-secret";
 export { default as hyperdriveOutsideAction } from "./lints/static/hyperdrive-outside-action";
 export { default as indexReferencesUnknownField } from "./lints/static/index-references-unknown-field";
 export { default as maskUncoveredPiiColumn } from "./lints/static/mask-uncovered-pii-column";
+export { default as mutatorFullRowReplace } from "./lints/static/mutator-full-row-replace";
 export { default as nondeterministicQueryMutation } from "./lints/static/nondeterministic-query-mutation";
 export { default as policyReferencesUnknownTable } from "./lints/static/policy-references-unknown-table";
 export { default as publicArgumentUsesAny } from "./lints/static/public-argument-uses-any";
 export { default as publicMutationWithoutRatelimit } from "./lints/static/public-mutation-without-ratelimit";
+export { default as r2sqlOutsideAction } from "./lints/static/r2sql-outside-action";
 export { default as relationReferencesUnknownField } from "./lints/static/relation-references-unknown-field";
 export { default as relationReferencesUnknownTable } from "./lints/static/relation-references-unknown-table";
 export { default as rlsUncoveredTable } from "./lints/static/rls-uncovered-table";
+export { default as shapeTargetsGlobalTable } from "./lints/static/shape-targets-global-table";
+export { default as shapeUnknownTable } from "./lints/static/shape-unknown-table";
 export { default as sqlInjectionRisk } from "./lints/static/sql-injection-risk";
 export { default as tableWithoutInsert } from "./lints/static/table-without-insert";
 export { default as unboundedStringArgument } from "./lints/static/unbounded-string-argument";
 export { default as unindexedForeignKey } from "./lints/static/unindexed-foreign-key";
 export { default as unindexedRelationTarget } from "./lints/static/unindexed-relation-target";
 export { default as userCreatingMutationWithoutCaptcha } from "./lints/static/user-creating-mutation-without-captcha";
+export { default as workflowDuplicateStepName } from "./lints/static/workflow-duplicate-step-name";
 export { default as workflowUnknownTarget } from "./lints/static/workflow-unknown-target";
 export { default as workflowUnused } from "./lints/static/workflow-unused";
 export type { AdvisorMaskProcedure } from "./mask-procedures";
+export type { AdvisorMutatorWrite } from "./mutator-writes";
 export type { AdvisorNondeterministicCall } from "./nondeterministic-calls";
 export type { AdvisorProcedureProtection } from "./procedure-protections";
 export type { AdvisorQueryRead } from "./queries";
+export type { AdvisorR2sqlCall } from "./r2sql-calls";
 export type { AdvisorRlsProcedure } from "./rls-procedures";
 export type { AdvisorIndex, AdvisorRelation, AdvisorSchema, AdvisorTable } from "./schema";
 export { fromServerSchema } from "./schema";
 export type { AdvisorSecretLiteral } from "./secrets";
+export type { AdvisorShape } from "./shapes";
 export type { AdvisorShardTraffic } from "./shard-traffic";
 export type { AdvisorSqlInterpolation } from "./sql-interpolation";
 export type { AdvisorTableSample } from "./table-samples";
@@ -103,6 +116,8 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     relationReferencesUnknownTable,
     relationReferencesUnknownField,
     workflowUnknownTarget,
+    workflowDuplicateStepName,
+    shapeUnknownTable,
     emptyIndex,
     circularFk,
     unindexedForeignKey,
@@ -111,8 +126,11 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     tableWithoutInsert,
     workflowUnused,
     filterWithoutIndex,
+    shapeTargetsGlobalTable,
+    mutatorFullRowReplace,
     nondeterministicQueryMutation,
     hyperdriveOutsideAction,
+    r2sqlOutsideAction,
     authApiCallWithoutHeaders,
     policyReferencesUnknownTable,
     rlsUncoveredTable,

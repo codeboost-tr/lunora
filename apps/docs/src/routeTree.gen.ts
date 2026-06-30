@@ -10,16 +10,23 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as StudioRouteImport } from './routes/studio'
-import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as StartRouteImport } from './routes/start'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as PressRouteImport } from './routes/press'
 import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as LlmsFullDottxtRouteImport } from './routes/llms-full[.]txt'
 import { Route as ImprintRouteImport } from './routes/imprint'
+import { Route as CompareRouteImport } from './routes/compare'
 import { Route as CodeOfConductRouteImport } from './routes/code-of-conduct'
+import { Route as CloudRouteImport } from './routes/cloud'
 import { Route as ChangelogRouteImport } from './routes/changelog'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as PackagesIndexRouteImport } from './routes/packages/index'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
+import { Route as VsSupabaseRouteImport } from './routes/vs/supabase'
+import { Route as VsFirebaseRouteImport } from './routes/vs/firebase'
+import { Route as VsConvexRouteImport } from './routes/vs/convex'
+import { Route as VsAppwriteRouteImport } from './routes/vs/appwrite'
 import { Route as PackagesSlugRouteImport } from './routes/packages/$slug'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as BlogRssDotxmlRouteImport } from './routes/blog/rss[.]xml'
@@ -33,14 +40,19 @@ const StudioRoute = StudioRouteImport.update({
   path: '/studio',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
-  id: '/sitemap.xml',
-  path: '/sitemap.xml',
+const StartRoute = StartRouteImport.update({
+  id: '/start',
+  path: '/start',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PressRoute = PressRouteImport.update({
+  id: '/press',
+  path: '/press',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
@@ -58,9 +70,19 @@ const ImprintRoute = ImprintRouteImport.update({
   path: '/imprint',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CompareRoute = CompareRouteImport.update({
+  id: '/compare',
+  path: '/compare',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CodeOfConductRoute = CodeOfConductRouteImport.update({
   id: '/code-of-conduct',
   path: '/code-of-conduct',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CloudRoute = CloudRouteImport.update({
+  id: '/cloud',
+  path: '/cloud',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChangelogRoute = ChangelogRouteImport.update({
@@ -81,6 +103,26 @@ const PackagesIndexRoute = PackagesIndexRouteImport.update({
 const BlogIndexRoute = BlogIndexRouteImport.update({
   id: '/blog/',
   path: '/blog/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VsSupabaseRoute = VsSupabaseRouteImport.update({
+  id: '/vs/supabase',
+  path: '/vs/supabase',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VsFirebaseRoute = VsFirebaseRouteImport.update({
+  id: '/vs/firebase',
+  path: '/vs/firebase',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VsConvexRoute = VsConvexRouteImport.update({
+  id: '/vs/convex',
+  path: '/vs/convex',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VsAppwriteRoute = VsAppwriteRouteImport.update({
+  id: '/vs/appwrite',
+  path: '/vs/appwrite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PackagesSlugRoute = PackagesSlugRouteImport.update({
@@ -122,12 +164,15 @@ const LlmsDotmdxDocsSplatRoute = LlmsDotmdxDocsSplatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/changelog': typeof ChangelogRoute
+  '/cloud': typeof CloudRoute
   '/code-of-conduct': typeof CodeOfConductRoute
+  '/compare': typeof CompareRoute
   '/imprint': typeof ImprintRoute
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
+  '/press': typeof PressRoute
   '/privacy': typeof PrivacyRoute
-  '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/start': typeof StartRoute
   '/studio': typeof StudioRoute
   '/api/og': typeof ApiOgRoute
   '/api/search': typeof ApiSearchRoute
@@ -135,6 +180,10 @@ export interface FileRoutesByFullPath {
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
   '/docs/$': typeof DocsSplatRoute
   '/packages/$slug': typeof PackagesSlugRoute
+  '/vs/appwrite': typeof VsAppwriteRoute
+  '/vs/convex': typeof VsConvexRoute
+  '/vs/firebase': typeof VsFirebaseRoute
+  '/vs/supabase': typeof VsSupabaseRoute
   '/blog/': typeof BlogIndexRoute
   '/packages/': typeof PackagesIndexRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
@@ -142,12 +191,15 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/changelog': typeof ChangelogRoute
+  '/cloud': typeof CloudRoute
   '/code-of-conduct': typeof CodeOfConductRoute
+  '/compare': typeof CompareRoute
   '/imprint': typeof ImprintRoute
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
+  '/press': typeof PressRoute
   '/privacy': typeof PrivacyRoute
-  '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/start': typeof StartRoute
   '/studio': typeof StudioRoute
   '/api/og': typeof ApiOgRoute
   '/api/search': typeof ApiSearchRoute
@@ -155,6 +207,10 @@ export interface FileRoutesByTo {
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
   '/docs/$': typeof DocsSplatRoute
   '/packages/$slug': typeof PackagesSlugRoute
+  '/vs/appwrite': typeof VsAppwriteRoute
+  '/vs/convex': typeof VsConvexRoute
+  '/vs/firebase': typeof VsFirebaseRoute
+  '/vs/supabase': typeof VsSupabaseRoute
   '/blog': typeof BlogIndexRoute
   '/packages': typeof PackagesIndexRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
@@ -163,12 +219,15 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/changelog': typeof ChangelogRoute
+  '/cloud': typeof CloudRoute
   '/code-of-conduct': typeof CodeOfConductRoute
+  '/compare': typeof CompareRoute
   '/imprint': typeof ImprintRoute
   '/llms-full.txt': typeof LlmsFullDottxtRoute
   '/llms.txt': typeof LlmsDottxtRoute
+  '/press': typeof PressRoute
   '/privacy': typeof PrivacyRoute
-  '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/start': typeof StartRoute
   '/studio': typeof StudioRoute
   '/api/og': typeof ApiOgRoute
   '/api/search': typeof ApiSearchRoute
@@ -176,6 +235,10 @@ export interface FileRoutesById {
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
   '/docs/$': typeof DocsSplatRoute
   '/packages/$slug': typeof PackagesSlugRoute
+  '/vs/appwrite': typeof VsAppwriteRoute
+  '/vs/convex': typeof VsConvexRoute
+  '/vs/firebase': typeof VsFirebaseRoute
+  '/vs/supabase': typeof VsSupabaseRoute
   '/blog/': typeof BlogIndexRoute
   '/packages/': typeof PackagesIndexRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
@@ -185,12 +248,15 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/changelog'
+    | '/cloud'
     | '/code-of-conduct'
+    | '/compare'
     | '/imprint'
     | '/llms-full.txt'
     | '/llms.txt'
+    | '/press'
     | '/privacy'
-    | '/sitemap.xml'
+    | '/start'
     | '/studio'
     | '/api/og'
     | '/api/search'
@@ -198,6 +264,10 @@ export interface FileRouteTypes {
     | '/blog/rss.xml'
     | '/docs/$'
     | '/packages/$slug'
+    | '/vs/appwrite'
+    | '/vs/convex'
+    | '/vs/firebase'
+    | '/vs/supabase'
     | '/blog/'
     | '/packages/'
     | '/llms.mdx/docs/$'
@@ -205,12 +275,15 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/changelog'
+    | '/cloud'
     | '/code-of-conduct'
+    | '/compare'
     | '/imprint'
     | '/llms-full.txt'
     | '/llms.txt'
+    | '/press'
     | '/privacy'
-    | '/sitemap.xml'
+    | '/start'
     | '/studio'
     | '/api/og'
     | '/api/search'
@@ -218,6 +291,10 @@ export interface FileRouteTypes {
     | '/blog/rss.xml'
     | '/docs/$'
     | '/packages/$slug'
+    | '/vs/appwrite'
+    | '/vs/convex'
+    | '/vs/firebase'
+    | '/vs/supabase'
     | '/blog'
     | '/packages'
     | '/llms.mdx/docs/$'
@@ -225,12 +302,15 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/changelog'
+    | '/cloud'
     | '/code-of-conduct'
+    | '/compare'
     | '/imprint'
     | '/llms-full.txt'
     | '/llms.txt'
+    | '/press'
     | '/privacy'
-    | '/sitemap.xml'
+    | '/start'
     | '/studio'
     | '/api/og'
     | '/api/search'
@@ -238,6 +318,10 @@ export interface FileRouteTypes {
     | '/blog/rss.xml'
     | '/docs/$'
     | '/packages/$slug'
+    | '/vs/appwrite'
+    | '/vs/convex'
+    | '/vs/firebase'
+    | '/vs/supabase'
     | '/blog/'
     | '/packages/'
     | '/llms.mdx/docs/$'
@@ -246,12 +330,15 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ChangelogRoute: typeof ChangelogRoute
+  CloudRoute: typeof CloudRoute
   CodeOfConductRoute: typeof CodeOfConductRoute
+  CompareRoute: typeof CompareRoute
   ImprintRoute: typeof ImprintRoute
   LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
+  PressRoute: typeof PressRoute
   PrivacyRoute: typeof PrivacyRoute
-  SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  StartRoute: typeof StartRoute
   StudioRoute: typeof StudioRoute
   ApiOgRoute: typeof ApiOgRoute
   ApiSearchRoute: typeof ApiSearchRoute
@@ -259,6 +346,10 @@ export interface RootRouteChildren {
   BlogRssDotxmlRoute: typeof BlogRssDotxmlRoute
   DocsSplatRoute: typeof DocsSplatRoute
   PackagesSlugRoute: typeof PackagesSlugRoute
+  VsAppwriteRoute: typeof VsAppwriteRoute
+  VsConvexRoute: typeof VsConvexRoute
+  VsFirebaseRoute: typeof VsFirebaseRoute
+  VsSupabaseRoute: typeof VsSupabaseRoute
   BlogIndexRoute: typeof BlogIndexRoute
   PackagesIndexRoute: typeof PackagesIndexRoute
   LlmsDotmdxDocsSplatRoute: typeof LlmsDotmdxDocsSplatRoute
@@ -273,11 +364,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StudioRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/sitemap.xml': {
-      id: '/sitemap.xml'
-      path: '/sitemap.xml'
-      fullPath: '/sitemap.xml'
-      preLoaderRoute: typeof SitemapDotxmlRouteImport
+    '/start': {
+      id: '/start'
+      path: '/start'
+      fullPath: '/start'
+      preLoaderRoute: typeof StartRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -285,6 +376,13 @@ declare module '@tanstack/react-router' {
       path: '/privacy'
       fullPath: '/privacy'
       preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/press': {
+      id: '/press'
+      path: '/press'
+      fullPath: '/press'
+      preLoaderRoute: typeof PressRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/llms.txt': {
@@ -308,11 +406,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ImprintRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/compare': {
+      id: '/compare'
+      path: '/compare'
+      fullPath: '/compare'
+      preLoaderRoute: typeof CompareRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/code-of-conduct': {
       id: '/code-of-conduct'
       path: '/code-of-conduct'
       fullPath: '/code-of-conduct'
       preLoaderRoute: typeof CodeOfConductRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cloud': {
+      id: '/cloud'
+      path: '/cloud'
+      fullPath: '/cloud'
+      preLoaderRoute: typeof CloudRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/changelog': {
@@ -341,6 +453,34 @@ declare module '@tanstack/react-router' {
       path: '/blog'
       fullPath: '/blog/'
       preLoaderRoute: typeof BlogIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vs/supabase': {
+      id: '/vs/supabase'
+      path: '/vs/supabase'
+      fullPath: '/vs/supabase'
+      preLoaderRoute: typeof VsSupabaseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vs/firebase': {
+      id: '/vs/firebase'
+      path: '/vs/firebase'
+      fullPath: '/vs/firebase'
+      preLoaderRoute: typeof VsFirebaseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vs/convex': {
+      id: '/vs/convex'
+      path: '/vs/convex'
+      fullPath: '/vs/convex'
+      preLoaderRoute: typeof VsConvexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vs/appwrite': {
+      id: '/vs/appwrite'
+      path: '/vs/appwrite'
+      fullPath: '/vs/appwrite'
+      preLoaderRoute: typeof VsAppwriteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/packages/$slug': {
@@ -398,12 +538,15 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChangelogRoute: ChangelogRoute,
+  CloudRoute: CloudRoute,
   CodeOfConductRoute: CodeOfConductRoute,
+  CompareRoute: CompareRoute,
   ImprintRoute: ImprintRoute,
   LlmsFullDottxtRoute: LlmsFullDottxtRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
+  PressRoute: PressRoute,
   PrivacyRoute: PrivacyRoute,
-  SitemapDotxmlRoute: SitemapDotxmlRoute,
+  StartRoute: StartRoute,
   StudioRoute: StudioRoute,
   ApiOgRoute: ApiOgRoute,
   ApiSearchRoute: ApiSearchRoute,
@@ -411,6 +554,10 @@ const rootRouteChildren: RootRouteChildren = {
   BlogRssDotxmlRoute: BlogRssDotxmlRoute,
   DocsSplatRoute: DocsSplatRoute,
   PackagesSlugRoute: PackagesSlugRoute,
+  VsAppwriteRoute: VsAppwriteRoute,
+  VsConvexRoute: VsConvexRoute,
+  VsFirebaseRoute: VsFirebaseRoute,
+  VsSupabaseRoute: VsSupabaseRoute,
   BlogIndexRoute: BlogIndexRoute,
   PackagesIndexRoute: PackagesIndexRoute,
   LlmsDotmdxDocsSplatRoute: LlmsDotmdxDocsSplatRoute,

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/codegen",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.19",
     "description": "Code generator for Lunora: emits _generated/{api,server,dataModel}.ts from your schema",
     "keywords": [
         "cloudflare",
@@ -25,7 +25,7 @@
         "directory": "packages/codegen"
     },
     "files": [
-        "dist",
+        "./dist",
         "__assets__",
         "README.md",
         "LICENSE.md"
@@ -42,6 +42,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -52,25 +55,30 @@
         "lint:types": "tsc --noEmit",
         "test": "vitest run",
         "test:coverage": "vitest run --coverage",
-        "test:bench": "vitest bench --run --config vitest.bench.config.ts"
+        "test:bench": "vitest bench --run --config vitest.bench.config.ts",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/advisor": "workspace:*",
-        "@lunora/container": "workspace:*",
-        "@lunora/scheduler": "workspace:*",
-        "@lunora/values": "workspace:*",
-        "@lunora/workflow": "workspace:*",
+        "@lunora/advisor": "1.0.0-alpha.9",
+        "@lunora/container": "1.0.0-alpha.5",
+        "@lunora/queue": "1.0.0-alpha.1",
+        "@lunora/scheduler": "1.0.0-alpha.3",
+        "@lunora/values": "1.0.0-alpha.3",
+        "@lunora/workflow": "1.0.0-alpha.4",
         "ts-morph": "catalog:tooling"
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/do": "workspace:*",
-        "@lunora/server": "workspace:*",
+        "@lunora/do": "1.0.0-alpha.12",
+        "@lunora/server": "1.0.0-alpha.7",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "drizzle-orm": "catalog:drizzle",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },

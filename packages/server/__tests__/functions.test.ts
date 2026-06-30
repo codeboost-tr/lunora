@@ -8,8 +8,10 @@ const { action, internalAction, internalMutation, internalQuery, mutation, query
 const makeQueryContext = (): QueryContext => {
     return {
         auth: { getIdentity: async () => null, userId: null },
+        secrets: { get: async () => "secret" },
         db: {} as QueryContext["db"],
         log: {} as QueryContext["log"],
+        now: 0,
         runQuery: vi.fn<QueryContext["runQuery"]>() as QueryContext["runQuery"],
         storage: {} as QueryContext["storage"],
         vectors: {} as QueryContext["vectors"],
@@ -19,8 +21,10 @@ const makeQueryContext = (): QueryContext => {
 const makeMutationContext = (): MutationContext => {
     return {
         auth: { getIdentity: async () => null, userId: null },
+        secrets: { get: async () => "secret" },
         db: {} as MutationContext["db"],
         log: {} as MutationContext["log"],
+        now: 0,
         runMutation: vi.fn<MutationContext["runMutation"]>() as MutationContext["runMutation"],
         runQuery: vi.fn<MutationContext["runQuery"]>() as MutationContext["runQuery"],
         scheduler: {} as MutationContext["scheduler"],
@@ -33,9 +37,11 @@ const makeMutationContext = (): MutationContext => {
 const makeActionContext = (): ActionContext => {
     return {
         auth: { getIdentity: async () => null, userId: null },
+        secrets: { get: async () => "secret" },
         db: {} as ActionContext["db"],
         fetch: globalThis.fetch,
         log: {} as ActionContext["log"],
+        now: 0,
         runAction: vi.fn<ActionContext["runAction"]>() as ActionContext["runAction"],
         runMutation: vi.fn<ActionContext["runMutation"]>() as ActionContext["runMutation"],
         runQuery: vi.fn<ActionContext["runQuery"]>() as ActionContext["runQuery"],

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { performance } from "node:perf_hooks";
 
 import type { Finding } from "@lunora/advisor";
 import { Project } from "ts-morph";
@@ -11,18 +12,24 @@ import discoverAuthApiCalls from "./discover-authapi-calls";
 import { discoverContainers } from "./discover-containers";
 import discoverCrons from "./discover-crons";
 import { buildStudioFeatures, discoverFeatureUsage } from "./discover-feature-usage";
+import { discoverFlagKeys } from "./discover-flags";
 import { discoverFunctions, listLunoraSourceFiles } from "./discover-functions";
 import discoverHttpRoutes from "./discover-http-routes";
 import discoverInserts from "./discover-inserts";
 import discoverMaskProcedures, { discoverMaskMetadata } from "./discover-mask-procedures";
 import discoverMigrations from "./discover-migrations";
+import discoverMutatorWrites from "./discover-mutator-writes";
+import { discoverMutators } from "./discover-mutators";
 import discoverNondeterministicCalls from "./discover-nondeterministic-calls";
 import discoverPackageDependencies from "./discover-package-dependencies";
 import discoverProcedureMiddleware from "./discover-procedure-middleware";
 import discoverQueries from "./discover-queries";
+import { discoverQueues } from "./discover-queues";
+import discoverR2sqlCalls from "./discover-r2sql-calls";
 import discoverRlsProcedures, { discoverRlsMetadata } from "./discover-rls-procedures";
 import discoverSchema from "./discover-schema";
 import discoverSecrets from "./discover-secrets";
+import { discoverShapes } from "./discover-shapes";
 import discoverSqlInterpolation from "./discover-sql-interpolation";
 import discoverStorageRulesMetadata from "./discover-storage-rules";
 import discoverWorkflowCalls from "./discover-workflow-calls";
@@ -30,11 +37,13 @@ import { discoverWorkflows } from "./discover-workflows";
 import {
     buildStorageColumns,
     emitApi,
+    emitCollections,
     emitContainers,
     emitCrons,
     emitDataModel,
     emitDrizzleSchema,
     emitFunctions,
+    emitQueues,
     emitSeed,
     emitServer,
     emitShard,
@@ -43,7 +52,7 @@ import {
     emitWranglerCronTriggers,
 } from "./emit";
 import { emitApp } from "./emit-app";
-import type { ContainerIR, WorkflowIR } from "./ir";
+import type { ContainerIR, QueueIR, WorkflowIR } from "./ir";
 import { buildOpenApiDocument, emitOpenApiModule } from "./openapi";
 import { buildOpenRpcDocument, emitOpenRpcModule } from "./openrpc";
 import type { SchemaSnapshot } from "./schema-drift";
@@ -105,6 +114,18 @@ const readProjectVersion = (projectRoot: string): string | undefined => {
     } catch {
         return undefined;
     }
+};
+
+/**
+ * Whether opt-in codegen timing is enabled. Gated on a truthy
+ * `LUNORA_CODEGEN_TIMING` env var so a normal run is byte-for-byte unchanged:
+ * no timers are read, no summary is printed. An empty string (`""`) counts as
+ * unset, matching how shells export blank vars.
+ */
+const isTimingEnabled = (): boolean => {
+    const flag = process.env["LUNORA_CODEGEN_TIMING"];
+
+    return flag !== undefined && flag !== "";
 };
 
 /**
@@ -210,8 +231,16 @@ export const refreshCodegenProject = (project: Project, lunoraDirectory: string)
  * Top-level codegen entry. Parses `&lt;projectRoot>/lunora/schema.ts` and every
  * function file under `&lt;projectRoot>/lunora/`, then writes
  * `_generated/{api,server,dataModel}.ts` next to them.
+ *
+ * When `LUNORA_CODEGEN_TIMING` is set (truthy), a single diagnostic summary
+ * line is written to stderr with the total wall time and the discovery-vs-emit
+ * split — opt-in instrumentation that is otherwise zero-cost and side-effect-free
+ * on the returned {@link CodegenResult}.
  */
 export const runCodegen = (options: CodegenOptions): CodegenResult => {
+    const timingEnabled = isTimingEnabled();
+    const startedAt = timingEnabled ? performance.now() : 0;
+
     const lunoraDirectory = join(options.projectRoot, options.lunoraDirectory ?? "lunora");
     const schemaPath = join(lunoraDirectory, "schema.ts");
 
@@ -224,16 +253,30 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
     // exactly as createCodegenProject would.
     const project = options.project ?? createCodegenProject(lunoraDirectory);
 
-    const schema = discoverSchema(project, schemaPath);
+    const schema = discoverSchema(project, schemaPath, options.projectRoot);
     const functions = discoverFunctions(project, lunoraDirectory);
     const httpRoutes = discoverHttpRoutes(project, lunoraDirectory);
     const migrations = discoverMigrations(project, lunoraDirectory);
+
+    // Local-first sync engine (Phase 7): replication shapes (`lunora/shapes.ts`)
+    // and custom mutators (`lunora/mutators.ts`). Shapes gate the generated DO's
+    // `resolveShape` override + the `_generated/collections.ts` factories;
+    // mutators register into `LUNORA_FUNCTIONS` (transaction-wrapped) and the
+    // `isCustomMutator` push-protocol override. Both return `[]` when their file
+    // is absent, so a project without them emits byte-identical generated code.
+    const shapes = discoverShapes(project, lunoraDirectory);
+    const mutators = discoverMutators(project, lunoraDirectory);
 
     // Workflows declared via `defineWorkflow` exports in `lunora/workflows.ts`.
     // Discovered before crons so a `cronJobs()` registration can target a
     // workflow by its export name (the cron then starts a durable instance per
     // fire instead of dispatching a one-shot function).
     const workflows = discoverWorkflows(project, lunoraDirectory);
+    // Queues declared via `defineQueue` exports in `lunora/queues.ts` — the typed
+    // `ctx.queues` producers, the generated push-consumer registry
+    // (`_generated/queues.ts` → the worker `queue()` dispatch), and the config
+    // layer's wrangler `queues.producers[]` / `queues.consumers[]` reconciliation.
+    const queues = discoverQueues(project, lunoraDirectory);
     const crons = discoverCrons(project, lunoraDirectory, workflows);
 
     // Static advisories (unindexed FKs, redundant indexes, unknown index/relation
@@ -274,6 +317,9 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
                   discoverSecrets(project, lunoraDirectory),
                   discoverSqlInterpolation(project, lunoraDirectory),
                   discoverAdminRoutes(project, lunoraDirectory),
+                  discoverR2sqlCalls(project, lunoraDirectory),
+                  shapes,
+                  discoverMutatorWrites(project, lunoraDirectory),
               );
 
     // Read-only RLS metadata (policies + roles) the studio's RLS inspector lists,
@@ -305,11 +351,29 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
     // These flip the emitted ctx type seam in `server.ts` (type-only dynamic
     // imports); the runtime ShardDO wiring lands with each capability's package.
     const hasKv = featureUsage.kv;
+    // `ctx.access` — the verified Cloudflare Access identity facade, wired onto
+    // every ctx when a `lunora/` source reads `ctx.access`. NB: distinct from the
+    // `hasAccess` below (a declared `@lunora/cloudflare-access` dependency, which
+    // gates the worker's `.access()` resolveIdentity builder method). The
+    // `accessContext()` middleware imports the package's `/context` subpath, so it
+    // never trips this usage probe — the two paths don't collide.
+    const hasAccessFacade = featureUsage.access;
+    // `ctx.flags` is gated on the project actually declaring a `lunora/flags.ts`
+    // (`defineFlags(...)`) — the generated ShardDO imports that module's default
+    // export for its OpenFeature provider, so wiring `ctx.flags` without it would
+    // emit a broken import. (A handler reading `ctx.flags` without the module is a
+    // compile error — the field is only typed when the module exists.)
+    const hasFlags = existsSync(join(lunoraDirectory, "flags.ts"));
+    // Statically-discovered `ctx.flags.<type>("key")` reads — the generated
+    // ShardDO's `evaluateFlags` (studio Flags page) + the reactive read override
+    // (`useFlag`) iterate these. Only meaningful when a provider is wired.
+    const flagKeys = hasFlags ? discoverFlagKeys(project, lunoraDirectory) : [];
     const hasHyperdrive = featureUsage.hyperdrive;
     const hasBrowser = featureUsage.browser;
     const hasImages = featureUsage.images;
     const hasAnalytics = featureUsage.analytics;
     const hasPipelines = featureUsage.pipelines;
+    const hasR2sql = featureUsage.r2sql;
 
     // Which optional, package-backed features the studio should show a nav page
     // for. `buildStudioFeatures` OR's the code-usage flags with the schema/project
@@ -322,6 +386,7 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
     const studioFeatures = buildStudioFeatures(featureUsage, {
         cronCount: crons.length,
         dependencies,
+        queueCount: queues.length,
         storageColumnCount: Object.keys(buildStorageColumns(schema)).length,
         storageRuleCount: storageRulesMetadata.rules.length,
         vectorIndexCount: schema.vectorIndexes.length,
@@ -334,44 +399,67 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
     // app needs only the single `lunorash` dependency installed.
     const useUmbrella = dependencies.has("lunorash");
 
+    // Boundary between the discovery phase (all `discover*` passes + the inline
+    // discovers `lintSchema` drives + the metadata discovers above) and the emit
+    // phase (the `emit*`/`build*`/serialize work + the file writes below).
+    const emitStartedAt = timingEnabled ? performance.now() : 0;
+
     const dataModelContent = emitDataModel(schema, useUmbrella);
     const apiContent = emitApi(functions, workflows, useUmbrella);
     const serverContent = emitServer({
         containers,
+        hasAccessFacade,
         hasAi,
         hasAnalytics,
         hasBrowser,
+        hasFlags,
         hasHyperdrive,
         hasImages,
         hasKv,
         hasPayments,
         hasPipelines,
+        hasR2sql,
+        queues,
         schema,
         storageRuleBuckets: storageRulesMetadata.rules.map((rule) => rule.bucket),
         useUmbrella,
         workflows,
     });
-    const functionsContent = emitFunctions(functions, migrations);
+    const functionsContent = emitFunctions(functions, migrations, useUmbrella, mutators, shapes);
     const shardContent = emitShard({
         advisories,
         containers,
+        flagKeys,
+        hasAccessFacade,
         hasAi,
         hasAnalytics,
         hasBrowser,
+        hasFlags,
         hasHyperdrive,
         hasImages,
         hasKv,
         hasPayments,
+        hasPipelines,
+        hasR2sql,
         maskMetadata,
+        mutators,
+        queues,
         rlsMetadata,
         schema,
+        shapes,
         storageRules: storageRulesMetadata,
         studioFeatures,
         useUmbrella,
         workflows,
     });
-    const containersContent = emitContainers(containers);
+    // `_generated/collections.ts` — one TanStack DB collection factory per shape.
+    // Emitted only when the project declares shapes AND installs the `@lunora/db`
+    // add-on (which ships `lunoraCollectionOptions`); `""` otherwise so
+    // `writeIfPresent` skips it.
+    const collectionsContent = emitCollections(shapes, dependencies.has("@lunora/db"), useUmbrella);
+    const containersContent = emitContainers(containers, schema.jurisdiction);
     const workflowsContent = emitWorkflows(workflows);
+    const queuesContent = emitQueues(queues);
     const cronsContent = emitCrons(crons);
     const vectorsContent = emitVectors(schema.vectorIndexes);
     const drizzleFiles = emitDrizzleSchema(schema, useUmbrella);
@@ -392,6 +480,7 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
     // `createWorker` options. Lives in generated code (not the dependency-free
     // `@lunora/runtime`) so it can import the add-on packages the app installed.
     const appContent = emitApp({
+        hasAccess: dependencies.has("@lunora/cloudflare-access"),
         hasAi,
         hasAnalytics,
         hasAuth: dependencies.has("@lunora/auth"),
@@ -408,10 +497,14 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
         hasImages,
         hasKv,
         hasPayments,
+        hasR2sql,
+        hasQueue: queues.some((queue) => queue.mode === "push"),
         hasScheduler: studioFeatures.scheduler,
         hasStorage: studioFeatures.storage,
         hasVectors: schema.vectorIndexes.length > 0,
         hasWorkflow: workflows.length > 0,
+        // Schema `.jurisdiction("…")` → pin the generated worker's DOs to the region.
+        jurisdiction: schema.jurisdiction,
         useUmbrella,
         wantsOpenApi,
         wantsOpenRpc,
@@ -471,7 +564,10 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
         //   - seed.ts        → `@lunora/seed`, when it's a declared dependency
         writeIfPresent(join(outputDirectory, "containers.ts"), containersContent);
         writeIfPresent(join(outputDirectory, "workflows.ts"), workflowsContent);
+        writeIfPresent(join(outputDirectory, "queues.ts"), queuesContent);
         writeIfPresent(join(outputDirectory, "seed.ts"), seedContent);
+        //   - collections.ts → `@lunora/db`, when the project declares shapes
+        writeIfPresent(join(outputDirectory, "collections.ts"), collectionsContent);
 
         if (wantsOpenApi) {
             // The `.json` is the portable artifact for external tooling; the
@@ -496,6 +592,17 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
         }
     }
 
+    if (timingEnabled) {
+        const finishedAt = performance.now();
+        const total = Math.round(finishedAt - startedAt);
+        const discovery = Math.round(emitStartedAt - startedAt);
+        const emit = Math.round(finishedAt - emitStartedAt);
+
+        // Diagnostic-only; stderr keeps it out of any stdout the caller parses.
+        // eslint-disable-next-line no-console -- opt-in diagnostic line, gated on LUNORA_CODEGEN_TIMING
+        console.error(`@lunora/codegen: codegen took ${total.toString()}ms (discovery ${discovery.toString()}ms, emit ${emit.toString()}ms)`);
+    }
+
     return {
         advisories,
         containers,
@@ -503,6 +610,7 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
         generated: {
             api: apiContent,
             app: appContent,
+            collections: collectionsContent,
             containers: containersContent,
             crons: cronsContent,
             dataModel: dataModelContent,
@@ -513,6 +621,7 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
             openApiModule: openApiModuleContent,
             openRpc: openRpcContent,
             openRpcModule: openRpcModuleContent,
+            queues: queuesContent,
             seed: seedContent,
             server: serverContent,
             shard: shardContent,
@@ -520,6 +629,7 @@ export const runCodegen = (options: CodegenOptions): CodegenResult => {
             workflows: workflowsContent,
         },
         outputDirectory,
+        queues,
         schemaSnapshot,
         schemaSnapshotPath,
         workflows,
@@ -606,10 +716,13 @@ export interface CodegenResult {
      * `triggers.crons`. Empty when the project declares no crons.
      */
     cronTriggers: ReadonlyArray<string>;
+
     generated: {
         api: string;
         /** Fluent worker-composition builder (`_generated/app.ts`) — `defineApp()`. Always written. */
         app: string;
+        /** Partial-replication collection factories (`_generated/collections.ts`); `""` (and not written) unless the project declares shapes and installs `@lunora/db`. */
+        collections: string;
         /** Container DO classes (`_generated/containers.ts`); `""` (and not written) when no containers are declared. */
         containers: string;
         crons: string;
@@ -637,6 +750,8 @@ export interface CodegenResult {
          * `apiSpec` includes `openrpc`.
          */
         openRpcModule: string;
+        /** Push-consumer queue registry (`_generated/queues.ts`); `""` (and not written) when no push queues are declared. */
+        queues: string;
         /** Project-bound seed client (`_generated/seed.ts`); `""` (and not written) when `@lunora/seed` is not a declared dependency. */
         seed: string;
         server: string;
@@ -647,6 +762,14 @@ export interface CodegenResult {
         workflows: string;
     };
     outputDirectory: string;
+
+    /**
+     * Queues discovered from `defineQueue` exports in `lunora/queues.ts` — the
+     * list the config layer reconciles into wrangler's `queues.producers[]` /
+     * `queues.consumers[]`. Queues are NOT Durable Objects, so this adds no
+     * binding or migration. Empty when the project declares no queues.
+     */
+    queues: ReadonlyArray<QueueIR>;
 
     /**
      * The CURRENT structural schema snapshot computed this run (tables + field

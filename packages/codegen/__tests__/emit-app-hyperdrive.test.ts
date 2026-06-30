@@ -5,6 +5,7 @@ import { emitApp } from "../src/emit-app";
 
 /** Minimal `EmitAppOptions` with every capability off; tests flip one flag at a time. */
 const baseOptions = {
+    hasAccess: false,
     hasAi: false,
     hasAnalytics: false,
     hasAuth: false,
@@ -15,6 +16,8 @@ const baseOptions = {
     hasImages: false,
     hasKv: false,
     hasPayments: false,
+    hasQueue: false,
+    hasR2sql: false,
     hasHyperdriveGlobal: false,
     hasScheduler: false,
     hasStorage: false,

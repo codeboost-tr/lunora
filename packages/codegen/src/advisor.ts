@@ -1,4 +1,4 @@
-import type { AdvisorIndex, AdvisorSchema, Finding } from "@lunora/advisor";
+import type { AdvisorIndex, AdvisorSchema, AdvisorShape, Finding } from "@lunora/advisor";
 import { runAdvisor } from "@lunora/advisor";
 
 import type {
@@ -8,12 +8,15 @@ import type {
     ContainerIR,
     InsertWriteIR,
     MaskProcedureIR,
+    MutatorWriteIR,
     NondeterministicCallIR,
     ProcedureMiddlewareIR,
     QueryReadIR,
+    R2sqlCallIR,
     RlsProcedureIR,
     SchemaIR,
     SecretLiteralIR,
+    ShapeIR,
     SqlInterpolationIR,
     TableIR,
     WorkflowCallIR,
@@ -70,10 +73,22 @@ const toAdvisorSchema = (schema: SchemaIR): AdvisorSchema => {
                         table: relation.table,
                     };
                 }),
+                shardKind: typeof table.shardMode === "string" ? table.shardMode : "shardBy",
             };
         }),
     };
 };
+
+/**
+ * Map discovered {@link ShapeIR}s to the advisor's {@link AdvisorShape} evidence
+ * — the `shape_unknown_table` / `shape_targets_global_table` lint input. Only
+ * the export name + static `table` literal cross the boundary; the runtime
+ * object stays authoritative for `columns`/`compileWhere`.
+ */
+const toAdvisorShapes = (shapes: ReadonlyArray<ShapeIR>): AdvisorShape[] =>
+    shapes.map((shape) => {
+        return { exportName: shape.exportName, file: `lunora/${shape.filePath}.ts`, table: shape.table };
+    });
 
 /**
  * Run the static lints against a discovered {@link SchemaIR} and the reads/writes/calls
@@ -81,8 +96,9 @@ const toAdvisorSchema = (schema: SchemaIR): AdvisorSchema => {
  * feed `table_without_insert`, authApi calls feed `auth_api_call_without_headers`,
  * rls procedure snapshots feed `rls_uncovered_table`, and mask procedure
  * snapshots feed `mask_uncovered_pii_column`; declared containers
- * feed the `container_*` lints; declared workflows + `ctx.workflows.get(...)` call
- * sites feed the `workflow_unused` / `workflow_unknown_target` lints; non-deterministic
+ * feed the `container_*` lints; declared workflows (with their durable step labels)
+ * + `ctx.workflows.get(...)` call sites feed the `workflow_unused` /
+ * `workflow_unknown_target` / duplicate-step-name lints; non-deterministic
  * calls inside query/mutation handlers feed the `nondeterministic_query_mutation` lint
  * (all default empty for callers that don't analyze functions/containers/workflows).
  * The IR types are structurally identical to the advisor's evidence types so they
@@ -105,6 +121,9 @@ export const lintSchema = (
     secretLiterals?: ReadonlyArray<SecretLiteralIR>,
     sqlInterpolations?: ReadonlyArray<SqlInterpolationIR>,
     adminRoutes?: ReadonlyArray<AdminRouteIR>,
+    r2sqlCalls?: ReadonlyArray<R2sqlCallIR>,
+    shapes?: ReadonlyArray<ShapeIR>,
+    mutatorWrites?: ReadonlyArray<MutatorWriteIR>,
 ): Finding[] =>
     runAdvisor(
         {
@@ -114,12 +133,15 @@ export const lintSchema = (
             containers,
             inserts,
             maskProcedures,
+            mutatorWrites,
             nondeterministicCalls,
             procedureProtections,
             queries,
+            r2sqlCalls,
             rlsProcedures,
             schema: toAdvisorSchema(schema),
             secretLiterals,
+            shapes: shapes === undefined ? undefined : toAdvisorShapes(shapes),
             sqlInterpolations,
             workflowCalls,
             workflows,

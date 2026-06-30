@@ -46,6 +46,7 @@ import type { Middleware } from "../builder/types";
 import { LunoraError } from "../error";
 import type { FacadeEntry } from "../facade";
 import { bindOrm, bindTableFacade } from "../facade";
+import { tagRlsMiddleware } from "./policy-tag";
 import type { Permission, Policy, PolicyContext, RlsOptions, Role, WhereInput } from "./types";
 
 /**
@@ -155,7 +156,7 @@ interface DatabaseWriterLike {
      */
     aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number>;
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
-    delete: (id: string, expectedTable?: string) => Promise<void>;
+    delete: (id: string, expectedTable?: string, options?: { hard?: boolean }) => Promise<void>;
     deleteMany: (ids: ReadonlyArray<string>, options?: { limit?: number }, expectedTable?: string) => Promise<{ deleted: number }>;
     findFirst: (tableName: string, args?: QueryArgs) => Promise<Record<string, unknown> | null>;
     findFirstOrThrow: (tableName: string, args?: QueryArgs) => Promise<Record<string, unknown>>;
@@ -209,6 +210,7 @@ interface DatabaseWriterLike {
      */
     rankPage: (tableName: string, indexName: string, options?: RankPageArgs) => Promise<QueryPage>;
     replace: (id: string, document: Record<string, unknown>, expectedTable?: string) => Promise<void>;
+    restore?: (id: string, expectedTable?: string) => Promise<void>;
 }
 
 /**
@@ -1019,7 +1021,7 @@ const wrapDatabase = <Context>(base: RlsDatabase, raw: RlsDatabase, perTable: Ma
             });
         },
 
-        delete: (id, expectedTable) => gateById(id, "delete", (writer) => writer.delete(id, expectedTable), undefined, expectedTable),
+        delete: (id, expectedTable, options) => gateById(id, "delete", (writer) => writer.delete(id, expectedTable, options), undefined, expectedTable),
 
         async deleteMany(ids, options, expectedTable) {
             assertBatchLimit(ids.length, options?.limit, "deleteMany");
@@ -1237,6 +1239,26 @@ const wrapDatabase = <Context>(base: RlsDatabase, raw: RlsDatabase, perTable: Ma
             return reader.filter((document) => matchesWhere(document, baseWhere));
         },
 
+        // Restore clears the soft-delete marker — a by-id un-delete, gated as an
+        // "update" (the policy that governs patch). No post-image check: the
+        // writer owns the marker field, so we only enforce the pre-image USING.
+        restore: (id, expectedTable) =>
+            gateById(
+                id,
+                "update",
+                async (writer) => {
+                    const perform = writer.restore ?? raw.restore;
+
+                    if (!perform) {
+                        throw new LunoraError("BAD_REQUEST", "restore is not supported by this writer");
+                    }
+
+                    await perform(id, expectedTable);
+                },
+                undefined,
+                expectedTable,
+            ),
+
         replace: (id, document, expectedTable) =>
             gateById(
                 id,
@@ -1366,7 +1388,7 @@ const rls = <Context extends RlsContextIn = RlsContextIn>(policies: ReadonlyArra
     const perTable = indexByTable(policies);
     const rolePermissions = indexRolePermissions(options.roles);
 
-    return async ({ ctx, next }) => {
+    const middleware: Middleware<Context, Context> = async ({ ctx, next }) => {
         const auth = ctx.auth ?? {};
         // Resolve identity once per RLS-protected procedure so policies can
         // branch on claims (`ctx.auth.identity.email` etc.) without each
@@ -1425,6 +1447,14 @@ const rls = <Context extends RlsContextIn = RlsContextIn>(policies: ReadonlyArra
 
         return next({ ctx: extension });
     };
+
+    // Surface the policies + roles on the middleware so the procedure builder
+    // can hoist them onto the registered function — the local-first shape path
+    // composes a `defineShape` predicate with the table's read base-where from
+    // these (see `shape-read-base.ts`). Cast to the erased `Policy<unknown>`
+    // the tag stores; the closures are evaluated against a structurally-built
+    // PolicyContext, exactly like this middleware does at request time.
+    return tagRlsMiddleware(middleware, { policies: policies as ReadonlyArray<Policy>, roles: options.roles ?? [] });
 };
 
 export { rls };

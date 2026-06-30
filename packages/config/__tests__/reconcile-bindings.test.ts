@@ -17,12 +17,14 @@ const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindin
         containers: [],
         durableObjects: [SHARD],
         needsD1: false,
+        queues: [],
         signals: [],
         usesAi: false,
         usesAnalytics: false,
         usesAuth: false,
         usesBrowser: false,
         usesHyperdrive: false,
+        usesFlags: false,
         usesImages: false,
         usesKv: false,
         usesMail: false,
@@ -205,6 +207,45 @@ describe("reconcileWranglerBindings", () => {
         expect(readConfig().r2_buckets).toBeUndefined();
     });
 
+    it("warns when Flagship binding mode is used but no flagship binding exists, without writing one", () => {
+        expect.assertions(2);
+
+        const result = reconcileWranglerBindings(root, baseInferred({ flagshipBinding: "FLAGS", usesFlags: true }));
+
+        expect(result.warnings.join(" ")).toMatch(/flagship binding "FLAGS".*app_id/u);
+        // The app_id is un-mintable, so nothing is auto-written.
+        expect(readConfig().flagship).toBeUndefined();
+    });
+
+    it("does not warn about flagship when a matching flagship binding already exists", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            `{
+    "name": "lunora-app",
+    "compatibility_date": "2026-04-07",
+    "durable_objects": { "bindings": [{ "name": "SHARD", "class_name": "ShardDO" }] },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShardDO"] }],
+    "flagship": [{ "binding": "FLAGS", "app_id": "app-abc" }],
+}
+`,
+            "utf8",
+        );
+
+        const result = reconcileWranglerBindings(root, baseInferred({ flagshipBinding: "FLAGS", usesFlags: true }));
+
+        expect(result.warnings.join(" ")).not.toMatch(/flagship binding/u);
+    });
+
+    it("does not warn about flagship for an HTTP-mode provider (no binding implied)", () => {
+        expect.assertions(1);
+
+        const result = reconcileWranglerBindings(root, baseInferred({ usesFlags: true }));
+
+        expect(result.warnings.join(" ")).not.toMatch(/flagship binding/u);
+    });
+
     it("warns to set the provider secrets when @lunora/payment is used, without adding any binding", () => {
         expect.assertions(3);
 
@@ -292,7 +333,7 @@ describe("reconcileWranglerBindings", () => {
         expect(second.changed).toBe(false);
     });
 
-    it("auto-writes the self-describing analytics dataset when @lunora/analytics is inferred, idempotently", () => {
+    it("auto-writes the self-describing analytics dataset when @lunora/bindings/analytics is inferred, idempotently", () => {
         expect.assertions(3);
 
         const first = reconcileWranglerBindings(root, baseInferred({ usesAnalytics: true }));
@@ -305,7 +346,7 @@ describe("reconcileWranglerBindings", () => {
         expect(second.changed).toBe(false);
     });
 
-    it("warns rather than writes a kv_namespaces binding when @lunora/kv is used (the namespace id can't be minted)", () => {
+    it("warns rather than writes a kv_namespaces binding when @lunora/bindings/kv is used (the namespace id can't be minted)", () => {
         expect.assertions(2);
 
         const result = reconcileWranglerBindings(root, baseInferred({ usesKv: true }));
@@ -509,6 +550,7 @@ describe("reconcileWranglerBindings", () => {
             exported: true,
             exportName: "orderPipeline",
             name: "order-pipeline",
+            steps: [],
         };
 
         it("provisions only the workflows[] entry — no DO binding, no migration class", () => {
@@ -564,6 +606,7 @@ describe("reconcileWranglerBindings", () => {
                 exported: true,
                 exportName: "sendReceipt",
                 name: "send-receipt",
+                steps: [],
             };
 
             const result = reconcileWranglerBindings(root, baseInferred({ workflows: [ORDER_PIPELINE, SECOND] }));

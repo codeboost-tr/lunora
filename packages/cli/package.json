@@ -1,6 +1,6 @@
 {
     "name": "@lunora/cli",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.44",
     "description": "The Lunora CLI: init, dev, deploy, codegen, run, reset, and migrate commands",
     "keywords": [
         "agent-skills",
@@ -30,7 +30,7 @@
         "lunora": "./dist/bin.mjs"
     },
     "files": [
-        "dist",
+        "./dist",
         "__assets__",
         "skills",
         "README.md",
@@ -47,6 +47,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -57,34 +60,41 @@
         "lint:types": "tsc --noEmit",
         "test:bench": "vitest bench --run --config vitest.bench.config.ts",
         "test": "vitest run",
-        "test:coverage": "vitest run --coverage"
+        "test:coverage": "vitest run --coverage",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
         "@bomb.sh/tab": "0.0.17",
-        "@lunora/codegen": "workspace:*",
-        "@lunora/config": "workspace:*",
-        "@lunora/container": "workspace:*",
-        "@lunora/d1": "workspace:*",
-        "@lunora/seed": "workspace:*",
-        "@lunora/server": "workspace:*",
-        "@lunora/studio": "workspace:*",
-        "@lunora/values": "workspace:*",
-        "@visulima/cerebro": "3.0.0-alpha.31",
-        "@visulima/fs": "5.0.0-alpha.31",
-        "@visulima/pail": "4.0.0-alpha.21",
-        "@visulima/path": "3.0.0-alpha.12",
-        "@visulima/spinner": "1.0.0-alpha.3",
+        "@lunora/codegen": "1.0.0-alpha.19",
+        "@lunora/config": "1.0.0-alpha.32",
+        "@lunora/container": "1.0.0-alpha.5",
+        "@lunora/d1": "1.0.0-alpha.13",
+        "@lunora/seed": "1.0.0-alpha.7",
+        "@visulima/cerebro": "3.0.0-alpha.32",
+        "@visulima/error": "6.0.0-alpha.34",
+        "@visulima/fs": "5.0.0-alpha.32",
+        "@visulima/pail": "4.0.0-alpha.22",
+        "@visulima/path": "3.0.0-alpha.13",
+        "@visulima/spinner": "1.0.0-alpha.4",
+        "@visulima/tui": "1.0.0-alpha.26",
+        "cfonts": "^3.3.1",
         "giget": "3.3.0",
         "jsonc-parser": "catalog:vite",
         "magic-string": "^0.30.21",
+        "react": "catalog:frontend",
+        "react-reconciler": "^0.33.0",
         "ts-morph": "catalog:tooling"
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
         "@types/node": "catalog:types",
+        "@types/react": "catalog:frontend",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },

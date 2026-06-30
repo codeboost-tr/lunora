@@ -1,0 +1,312 @@
+## @lunora/vite [1.0.0-alpha.32](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.31...%40lunora%2Fvite%401.0.0-alpha.32) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.32
+* **@lunora/studio:** upgraded to 1.0.0-alpha.18
+
+## @lunora/vite [1.0.0-alpha.31](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.30...%40lunora%2Fvite%401.0.0-alpha.31) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.19
+* **@lunora/config:** upgraded to 1.0.0-alpha.31
+* **@lunora/studio:** upgraded to 1.0.0-alpha.17
+
+## @lunora/vite [1.0.0-alpha.30](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.29...%40lunora%2Fvite%401.0.0-alpha.30) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.18
+* **@lunora/config:** upgraded to 1.0.0-alpha.30
+
+## @lunora/vite [1.0.0-alpha.29](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.28...%40lunora%2Fvite%401.0.0-alpha.29) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.29
+* **@lunora/studio:** upgraded to 1.0.0-alpha.16
+
+## @lunora/vite [1.0.0-alpha.28](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.27...%40lunora%2Fvite%401.0.0-alpha.28) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.28
+* **@lunora/studio:** upgraded to 1.0.0-alpha.15
+
+## @lunora/vite [1.0.0-alpha.27](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.26...%40lunora%2Fvite%401.0.0-alpha.27) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.17
+* **@lunora/config:** upgraded to 1.0.0-alpha.27
+* **@lunora/studio:** upgraded to 1.0.0-alpha.14
+
+## @lunora/vite [1.0.0-alpha.26](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.25...%40lunora%2Fvite%401.0.0-alpha.26) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.16
+* **@lunora/config:** upgraded to 1.0.0-alpha.26
+
+## @lunora/vite [1.0.0-alpha.25](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.24...%40lunora%2Fvite%401.0.0-alpha.25) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.25
+* **@lunora/studio:** upgraded to 1.0.0-alpha.13
+
+## @lunora/vite [1.0.0-alpha.24](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.23...%40lunora%2Fvite%401.0.0-alpha.24) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.15
+* **@lunora/config:** upgraded to 1.0.0-alpha.24
+* **@lunora/studio:** upgraded to 1.0.0-alpha.12
+
+## @lunora/vite [1.0.0-alpha.23](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.22...%40lunora%2Fvite%401.0.0-alpha.23) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.23
+* **@lunora/studio:** upgraded to 1.0.0-alpha.11
+
+## @lunora/vite [1.0.0-alpha.22](https://github.com/anolilab/lunora/compare/%40lunora%2Fvite%401.0.0-alpha.21...%40lunora%2Fvite%401.0.0-alpha.22) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.14
+* **@lunora/config:** upgraded to 1.0.0-alpha.22
+* **@lunora/studio:** upgraded to 1.0.0-alpha.10
+
+## @lunora/vite [1.0.0-alpha.21](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.20...@lunora/vite@1.0.0-alpha.21) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.21
+* **@lunora/studio:** upgraded to 1.0.0-alpha.9
+
+## @lunora/vite [1.0.0-alpha.20](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.19...@lunora/vite@1.0.0-alpha.20) (2026-06-28)
+
+### Features
+
+* **vite:** error-overlay solution finders ([#42](https://github.com/anolilab/lunora/issues/42)) ([33097e2](https://github.com/anolilab/lunora/commit/33097e2d5638b3e924c506eb5e161e9a20ea6f6f))
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.13
+* **@lunora/config:** upgraded to 1.0.0-alpha.20
+
+## @lunora/vite [1.0.0-alpha.19](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.18...@lunora/vite@1.0.0-alpha.19) (2026-06-28)
+
+### Features
+
+* **config:** stream dev container logs to terminal ([#38](https://github.com/anolilab/lunora/issues/38)) ([c34dbc6](https://github.com/anolilab/lunora/commit/c34dbc6f40f9e31ce291dbd31c6c4d9e596b4127))
+
+### Code Refactoring
+
+* **vite:** drop Vite<6 module-graph fallback ([#39](https://github.com/anolilab/lunora/issues/39)) ([de7ad15](https://github.com/anolilab/lunora/commit/de7ad15c6fcbfc03297cadf21d593bbbfbfa8d4f))
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.19
+
+## @lunora/vite [1.0.0-alpha.18](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.17...@lunora/vite@1.0.0-alpha.18) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.12
+* **@lunora/config:** upgraded to 1.0.0-alpha.18
+
+## @lunora/vite [1.0.0-alpha.17](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.16...@lunora/vite@1.0.0-alpha.17) (2026-06-27)
+
+### Features
+
+* **queue:** add queues, pipelines, secrets bindings + studio queues page ([#30](https://github.com/anolilab/lunora/issues/30)) ([131460c](https://github.com/anolilab/lunora/commit/131460c5826f2ef600fa0ef81248ede91835dd0c)), closes [#29](https://github.com/anolilab/lunora/issues/29) [#31](https://github.com/anolilab/lunora/issues/31) [visulima#714](https://github.com/visulima/visulima/issues/714)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.11
+* **@lunora/config:** upgraded to 1.0.0-alpha.17
+* **@lunora/studio:** upgraded to 1.0.0-alpha.8
+
+## @lunora/vite [1.0.0-alpha.16](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.15...@lunora/vite@1.0.0-alpha.16) (2026-06-27)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.10
+* **@lunora/config:** upgraded to 1.0.0-alpha.16
+* **@lunora/studio:** upgraded to 1.0.0-alpha.7
+
+## @lunora/vite [1.0.0-alpha.15](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.14...@lunora/vite@1.0.0-alpha.15) (2026-06-27)
+
+### Miscellaneous Chores
+
+* update our og pacakge image ([63e6811](https://github.com/anolilab/lunora/commit/63e6811e2dfb94bc2cc38c05292b527e884660b5))
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.9
+* **@lunora/config:** upgraded to 1.0.0-alpha.15
+* **@lunora/studio:** upgraded to 1.0.0-alpha.6
+
+## @lunora/vite [1.0.0-alpha.14](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.13...@lunora/vite@1.0.0-alpha.14) (2026-06-26)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.8
+* **@lunora/config:** upgraded to 1.0.0-alpha.14
+
+## @lunora/vite [1.0.0-alpha.13](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.12...@lunora/vite@1.0.0-alpha.13) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.13
+
+## @lunora/vite [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.11...@lunora/vite@1.0.0-alpha.12) (2026-06-25)
+
+### Features
+
+* **config:** generate empty dev secrets + admin token on dev ([c4f729f](https://github.com/anolilab/lunora/commit/c4f729f51bc0a68a356e2750ce49cc7a1edbf9a2))
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.12
+
+## @lunora/vite [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.10...@lunora/vite@1.0.0-alpha.11) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.11
+* **@lunora/studio:** upgraded to 1.0.0-alpha.5
+
+## @lunora/vite [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.9...@lunora/vite@1.0.0-alpha.10) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.10
+
+## @lunora/vite [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.8...@lunora/vite@1.0.0-alpha.9) (2026-06-25)
+
+### Bug Fixes
+
+* **vite:** forward warn to the error overlay by default ([cf7dda2](https://github.com/anolilab/lunora/commit/cf7dda2d682ebc675dddfec7fc9d8397dbff5ac2))
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.7
+* **@lunora/config:** upgraded to 1.0.0-alpha.9
+
+## @lunora/vite [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.7...@lunora/vite@1.0.0-alpha.8) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.6
+* **@lunora/config:** upgraded to 1.0.0-alpha.8
+
+## @lunora/vite [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.6...@lunora/vite@1.0.0-alpha.7) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.5
+* **@lunora/config:** upgraded to 1.0.0-alpha.7
+
+## @lunora/vite [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.5...@lunora/vite@1.0.0-alpha.6) (2026-06-25)
+
+### Bug Fixes
+
+* **vite:** brand schema-advisory log output ([f9ed146](https://github.com/anolilab/lunora/commit/f9ed14629bc2b042d92b3ed53fd2bcf0587aee48))
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.4
+* **@lunora/config:** upgraded to 1.0.0-alpha.6
+* **@lunora/studio:** upgraded to 1.0.0-alpha.4
+
+## @lunora/vite [1.0.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.4...@lunora/vite@1.0.0-alpha.5) (2026-06-25)
+
+### Bug Fixes
+
+* **vite:** import runtime via umbrella subpath ([84f8be2](https://github.com/anolilab/lunora/commit/84f8be25aa0eb5f91d2aaa369b5526335fe9c536))
+
+## @lunora/vite [1.0.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.3...@lunora/vite@1.0.0-alpha.4) (2026-06-25)
+
+### Features
+
+* **cli:** rebuild init DX in create-astro style ([36638dc](https://github.com/anolilab/lunora/commit/36638dc6b08978509da90861f3b9292205c10300))
+* **vite:** unify plugin logging with the shared lunora line style ([4f6890f](https://github.com/anolilab/lunora/commit/4f6890f65adb6755fee8bc8b47d64474706658db))
+
+### Bug Fixes
+
+* **vite:** align the agent-rules hint with the other lunora log lines ([815604f](https://github.com/anolilab/lunora/commit/815604fdfb2615580eda791a5e7172ee3a017fd5))
+
+
+### Dependencies
+
+* **@lunora/config:** upgraded to 1.0.0-alpha.5
+
+## @lunora/vite [1.0.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.2...@lunora/vite@1.0.0-alpha.3) (2026-06-24)
+
+### Miscellaneous Chores
+
+* **deps:** wire fallow into every package ([896a81d](https://github.com/anolilab/lunora/commit/896a81d39a064293234bba3b734cde1036e81a67))
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.3
+* **@lunora/config:** upgraded to 1.0.0-alpha.4
+* **@lunora/studio:** upgraded to 1.0.0-alpha.3
+
+## @lunora/vite [1.0.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.1...@lunora/vite@1.0.0-alpha.2) (2026-06-22)
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.2
+* **@lunora/config:** upgraded to 1.0.0-alpha.2
+
+## @lunora/vite 1.0.0-alpha.1 (2026-06-21)
+
+### Features
+
+* publish all packages publicly for the initial alpha release ([91781b4](https://github.com/anolilab/lunora/commit/91781b485bf7a9891805c6851fe393de5f87ef40))
+
+### Miscellaneous Chores
+
+* lunora start ([786b573](https://github.com/anolilab/lunora/commit/786b5735d986bca4df64ccf642273a085bf7d574))
+* normalize package.json key order ([d7a25f0](https://github.com/anolilab/lunora/commit/d7a25f00e0f665dd113ad17e98081b9bd69a1989))
+
+
+### Dependencies
+
+* **@lunora/codegen:** upgraded to 1.0.0-alpha.1
+* **@lunora/config:** upgraded to 1.0.0-alpha.1
+* **@lunora/studio:** upgraded to 1.0.0-alpha.1

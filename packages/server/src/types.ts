@@ -15,6 +15,15 @@ type InferArgs<A extends ArgsValidator> = InferValidatorMap<A>;
 /** Storage backend for a `.global()` table: D1 (default) or a Postgres/MySQL database via Cloudflare Hyperdrive (PlanetScale, Neon, …). */
 type GlobalBackend = "d1" | "hyperdrive";
 
+/**
+ * Cloudflare Durable Object data-residency jurisdiction declared via
+ * `defineSchema(...).jurisdiction("…")`. Restricts where every DO the app
+ * reaches runs and persists data (GDPR, FedRAMP, US data residency). Widening
+ * union — Cloudflare adds values over time.
+ * @see https://developers.cloudflare.com/durable-objects/reference/data-location/
+ */
+type DurableObjectJurisdiction = "eu" | "fedramp" | "us";
+
 /** How a table is routed at runtime. */
 type ShardMode = { backend?: GlobalBackend; kind: "global" } | { field: string; kind: "shardBy" } | { kind: "root" };
 
@@ -182,6 +191,19 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
     searchIndexes: ReadonlyArray<SearchIndexDefinition>;
     shape: Shape;
     shardMode: ShardMode;
+
+    /**
+     * Set by `.softDelete()` (named `softDeleteMode`, not `softDelete`, so the
+     * data field doesn't collide with the fluent `.softDelete()` builder method —
+     * same convention as `shardBy()`/`shardMode`). When present, the table carries
+     * a nullable timestamp column (`field`, default `deletedAt`):
+     * `ctx.db.&lt;table>.delete()` flips it instead of physically removing the row,
+     * and **list reads** (`findMany`/`findFirst`/`query()`/`count`/`aggregate`/
+     * relation loads) hide rows whose `field` is set unless
+     * `includeDeleted: true` is passed. By-id `get`/`patch`/`replace` and
+     * `restore` are unaffected. Absent ⇒ deletes are physical, as before.
+     */
+    softDeleteMode?: { field: string };
 
     /**
      * Declared lifecycle triggers keyed by accessor name; empty unless
@@ -672,6 +694,35 @@ interface Workflows {
     get: <Params = Record<string, unknown>>(name: string) => WorkflowHandle<Params>;
 }
 
+// --- Secrets Store (core built-in) -------------------------------------------
+
+/**
+ * Structural projection of workers-types' `SecretsStoreSecret` binding — the
+ * per-secret `secrets_store_secrets[]` binding whose `.get()` resolves the
+ * secret value (or throws if it does not exist). Mirrored structurally so the
+ * runtime resolves it without a workerd type dependency.
+ */
+interface SecretsStoreSecretLike {
+    get: () => Promise<string>;
+}
+
+/**
+ * `ctx.secrets` — read account-level secrets bound via Cloudflare Secrets Store.
+ * A core built-in (always present on every context, like `ctx.log`): a binding
+ * named in wrangler's `secrets_store_secrets[]` is read by its binding name.
+ *
+ * ```ts
+ * const apiKey = await ctx.secrets.get("STRIPE_KEY");
+ * ```
+ *
+ * The lookup is async (the platform fetches and decrypts on first read);
+ * reading an undeclared name throws a directed error naming the bound secrets.
+ */
+interface Secrets {
+    /** Resolve a Secrets Store secret by its wrangler binding name. */
+    get: (name: string) => Promise<string>;
+}
+
 // --- Lifecycle triggers ------------------------------------------------------
 
 /** Lifecycle phase relative to the SQL write. */
@@ -989,7 +1040,7 @@ interface VectorRecord {
 
 /**
  * Read-only vector surface exposed on {@link QueryCtx}. Mirrors the read half
- * of `@lunora/vectors`' `LunoraVectors` so the live adapter is assignable.
+ * of `@lunora/bindings/vectors`' `LunoraVectors` so the live adapter is assignable.
  */
 interface VectorSearchReader {
     getByIds: (indexName: string, ids: ReadonlyArray<string>) => Promise<ReadonlyArray<VectorRecord>>;
@@ -1050,6 +1101,15 @@ interface QueryCtx {
     readonly log: LunoraLogger;
 
     /**
+     * Wall-clock time (epoch ms) the function began, captured once so the whole
+     * handler sees a single stable value. Query/mutation handlers must be
+     * deterministic — they may be re-run on OCC retry / subscription re-eval — so
+     * read time through `ctx.now` instead of `Date.now()` (the latter is flagged
+     * by the `nondeterministic_query_mutation` advisor). Actions may use `Date.now()`.
+     */
+    readonly now: number;
+
+    /**
      * Compose a read-only subquery in-process, reusing this query's read
      * context (same transaction, same `db`). Executes the referenced query's
      * handler directly — no fresh DO RPC round-trip — so it observes the exact
@@ -1058,6 +1118,8 @@ interface QueryCtx {
      * Mirrors Convex's `ctx.runQuery`.
      */
     readonly runQuery: <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgs<A>) => Promise<R>;
+    /** Read account-level secrets from Cloudflare Secrets Store; see {@link Secrets}. */
+    readonly secrets: Secrets;
     readonly storage: ReadOnlyStorage;
     readonly vectors: VectorSearchReader;
 }
@@ -1079,6 +1141,15 @@ interface MutationCtx {
     readonly log: LunoraLogger;
 
     /**
+     * Wall-clock time (epoch ms) the function began, captured once so the whole
+     * handler sees a single stable value. Mutation handlers must be deterministic
+     * — they may be re-run on OCC retry — so read time through `ctx.now` instead
+     * of `Date.now()` (the latter is flagged by the `nondeterministic_query_mutation`
+     * advisor). Actions may use `Date.now()`.
+     */
+    readonly now: number;
+
+    /**
      * Compose a submutation in-process, reusing this mutation's `db` writer.
      * Executes the referenced mutation's handler directly — no fresh DO RPC —
      * so its writes apply through the same shard invocation as the enclosing
@@ -1096,6 +1167,8 @@ interface MutationCtx {
      */
     readonly runQuery: <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgs<A>) => Promise<R>;
     readonly scheduler: Scheduler;
+    /** Read account-level secrets from Cloudflare Secrets Store; see {@link Secrets}. */
+    readonly secrets: Secrets;
     readonly storage: ReadOnlyStorage;
     readonly vectors: VectorSearch;
 
@@ -1119,10 +1192,19 @@ interface ActionCtx {
     readonly ip?: string;
     /** Structured, function-attributed logger; see {@link LunoraLogger}. */
     readonly log: LunoraLogger;
+
+    /**
+     * Wall-clock time (epoch ms) the action began, captured once for convenience
+     * and parity with query/mutation `ctx.now`. Actions run exactly once, so they
+     * may also use ambient `Date.now()` freely.
+     */
+    readonly now: number;
     readonly runAction: <A extends ArgsValidator, R>(reference: RegisteredAction<A, R>, args: InferArgs<A>) => Promise<R>;
     readonly runMutation: <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgs<A>) => Promise<R>;
     readonly runQuery: <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgs<A>) => Promise<R>;
     readonly scheduler: Scheduler;
+    /** Read account-level secrets from Cloudflare Secrets Store; see {@link Secrets}. */
+    readonly secrets: Secrets;
     readonly storage: Storage;
     readonly vectors: VectorSearch;
 
@@ -1186,6 +1268,7 @@ export type {
     AuthState,
     DatabaseReader,
     DatabaseWriter,
+    DurableObjectJurisdiction,
     FunctionKind,
     FunctionVisibility,
     GlobalBackend,
@@ -1216,6 +1299,8 @@ export type {
     Schema,
     SearchFilterBuilder,
     SearchIndexDefinition,
+    Secrets,
+    SecretsStoreSecretLike,
     ShardMode,
     Storage,
     StorageMetadata,

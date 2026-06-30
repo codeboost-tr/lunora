@@ -1,3 +1,4 @@
+import { stableStringify } from "../../../shared/stable-key";
 import type { FunctionReference } from "./types";
 
 export type SubscriptionCallback = (data: unknown) => void;
@@ -9,6 +10,24 @@ export interface SubscriptionError {
 }
 
 export type SubscriptionErrorCallback = (error: SubscriptionError) => void;
+
+/**
+ * One active per-call optimistic transform layered onto a subscription. The
+ * displayed value is the authoritative {@link SubscriptionState.serverBase}
+ * folded through every layer's `transform`, in order — so an incoming server
+ * frame re-folds the still-pending layers onto the new base (rebasing) instead
+ * of clobbering them. A layer is dropped — gaplessly — once a `data`/`delta`
+ * frame whose `cursor >= commitCursor` arrives (its write is now reflected in
+ * `serverBase`); `commitCursor` is the CDC cursor the server echoed on the
+ * mutation's response, and stays `undefined` while the write is still queued/
+ * in-flight (so the overlay survives unrelated deltas until confirmed).
+ */
+export interface OptimisticLayer {
+    /** The committed CDC cursor (from the mutation response); `undefined` until confirmed. */
+    commitCursor?: number;
+    readonly id: symbol;
+    readonly transform: (current: unknown) => unknown;
+}
 
 export interface SubscriptionState {
     /** True once the server has acked the subscription on the current socket. */
@@ -22,12 +41,54 @@ export interface SubscriptionState {
      */
     readonly argsKey: string;
     readonly callbacks: Set<SubscriptionCallback>;
+
+    /**
+     * Notified when a `settled` frame advances this subscription's watermark — a
+     * write touched the subscription's tables but the result was byte-identical,
+     * so the server suppressed the data frame. A `@lunora/db` list collection
+     * uses this to drop the optimistic overlay for the confirmed write.
+     *
+     * A SET (not a single slot) because `SubscriptionState` is SHARED across
+     * every subscriber to the same `(fn, args, shardKey)`: a `@lunora/db`
+     * collection may subscribe to a query a plain `useQuery` already opened, so
+     * each subscriber registers its own callback (mirroring `callbacks` /
+     * `errorCallbacks`) and a `settled` frame fans out to all of them. Plain
+     * `useQuery` consumers register nothing, leaving the set empty.
+     */
+    readonly checkpointCallbacks: Set<(watermark: { checkpoint?: number; mutationId?: number }) => void>;
     /** Notified when the server rejects this subscription (e.g. admin auth). */
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
     readonly fn: FunctionReference;
+
     readonly id: string;
+
+    /**
+     * The highest custom-mutator `mutationId` from this client the server has
+     * applied, captured from the last `settled` frame (the suppressed-list-frame
+     * watermark). Forwarded to {@link SubscriptionState.checkpointCallbacks}.
+     * Absent until a `settled` frame arrives.
+     */
+    lastMutationId?: number;
+
     /** Last known value, used to short-circuit `useQuery`-style consumers. */
     lastValue: unknown;
+
+    /**
+     * Active per-call optimistic layers, in application order (see
+     * {@link OptimisticLayer}). Empty for subscriptions with no pending per-call
+     * optimistic write — the common case, where `lastValue` tracks `serverBase`
+     * exactly and behaviour is identical to a plain server-value assignment.
+     */
+    optimisticLayers: OptimisticLayer[];
+
+    /**
+     * The authoritative server value the optimistic layers fold onto — the value
+     * with NO optimistic overlay. Tracks `lastValue` exactly whenever no layers
+     * are active; diverges only while a per-call optimistic write is pending. A
+     * server frame updates this (and re-folds the layers); the durable read cache
+     * persists this, never the optimistic overlay.
+     */
+    serverBase: unknown;
 
     /**
      * The `__cdc_log` high-watermark (`cursor`) the `lastValue` reflects,
@@ -46,24 +107,20 @@ export interface SubscriptionState {
      * until the first epoch-stamped frame arrives.
      */
     serverEpoch?: string;
-
-    /**
-     * Monotonic counter incremented on every server-pushed delta or data.
-     * Used by optimistic-update rollback to detect whether the server has
-     * already moved past the value we'd otherwise restore.
-     */
-    serverVersion: number;
     readonly shardKey?: string;
 }
 
 /**
  * Active subscription registry. The client keys subscriptions by
- * `(functionPath, JSON.stringify(args), shardKey)` so duplicate calls share a
- * single server-side registration.
+ * `(functionPath, stableStringify(args), shardKey)` so duplicate calls share a
+ * single server-side registration. Args are stably encoded (keys sorted at every
+ * depth) so two structurally-equal arg records constructed with a different key
+ * order (`{ a, b }` vs `{ b, a }`) collapse to the same key instead of leaking a
+ * duplicate subscription.
  */
 export class SubscriptionRegistry {
     public static key(functionPath: string, args: Record<string, unknown>, shardKey?: string): string {
-        return `${functionPath}::${JSON.stringify(args)}::${shardKey ?? ""}`;
+        return `${functionPath}::${stableStringify(args)}::${shardKey ?? ""}`;
     }
 
     private readonly byKey = new Map<string, SubscriptionState>();

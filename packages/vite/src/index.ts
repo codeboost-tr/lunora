@@ -4,16 +4,45 @@ import type { Plugin } from "vite";
 
 import agentRulesHintPlugin from "./agent-rules-hint-plugin";
 import codegenPlugin from "./codegen-plugin";
+import containerLogsPlugin from "./container-logs-plugin";
 import devVariablesPlugin from "./dev-variables-plugin";
 import { createCommandProbe, withDevWorkerEnv } from "./dev-worker-env";
 import { frameworkComposePlugin } from "./framework-compose-plugin";
 import { createPluginContext, frameworkDetectPlugin } from "./framework-detect-plugin";
 import logStreamPlugin from "./log-stream-plugin";
 import { planViteRemoteBindings, remoteBindingsCleanupPlugin, withRemoteBindings } from "./remote-bindings-plugin";
+import { lunoraSolutionFinders } from "./solution-finders";
 import { studioPlugin } from "./studio-plugin";
 import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
 import { withWorkerStartupHint } from "./worker-startup-hint";
 import { wranglerValidatorPlugin } from "./wrangler-validator-plugin";
+
+/**
+ * Resolve the `overlay` toggle into the overlay plugin's options — or `false` to
+ * skip it. Lunora's solution finders are **prepended** so they run before the
+ * overlay's built-ins; a user's own finders are appended and can still win per
+ * error via a strictly higher `priority` (equal priority keeps Lunora first,
+ * since the overlay sorts stably). Lunora also forwards both `error` AND `warn`
+ * console calls by default (the overlay's own default is `["error"]` only) so
+ * Lunora's branded `warn` advisories surface in the browser too — the user can
+ * override `forwardedConsoleMethods`.
+ */
+// eslint-disable-next-line sonarjs/function-return-type -- returns the overlay options object, or false to skip; the union mirrors the resolved overlay field.
+const resolveOverlayOption = (overlay: LunoraPluginOptions["overlay"]): false | OverlayPluginOptions => {
+    if (overlay === false) {
+        return false;
+    }
+
+    const userOverlay = overlay === true || overlay === undefined ? {} : overlay;
+
+    return {
+        ...userOverlay,
+        // After the spread + nullish-coalesce so an explicit `undefined` from the
+        // user doesn't erase Lunora's default (the spread would otherwise win).
+        forwardedConsoleMethods: userOverlay.forwardedConsoleMethods ?? ["error", "warn"],
+        solutionFinders: [...lunoraSolutionFinders, ...(userOverlay.solutionFinders ?? [])],
+    };
+};
 
 const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunoraPluginOptions => {
     const input = options ?? {};
@@ -31,22 +60,12 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         cloudflareOption = input.cloudflare;
     }
 
-    let overlayOption: false | OverlayPluginOptions;
-
-    if (input.overlay === false) {
-        overlayOption = false;
-    } else if (input.overlay === true || input.overlay === undefined) {
-        overlayOption = {};
-    } else {
-        overlayOption = input.overlay;
-    }
-
     return {
         apiSpec: input.apiSpec ?? "openapi",
         cloudflare: cloudflareOption,
         studio: input.studio ?? true,
         generatedDir: input.generatedDir ?? `${schemaDirectory}/_generated`,
-        overlay: overlayOption,
+        overlay: resolveOverlayOption(input.overlay),
         projectRoot: input.projectRoot ?? process.cwd(),
         schemaDir: schemaDirectory,
         validateWrangler: input.validateWrangler ?? true,
@@ -107,6 +126,11 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     }
 
     if (resolved.cloudflare !== false) {
+        // Only the Cloudflare plugin builds + runs the dev containers, so tail
+        // their logs only when it's active — the BYO (`cloudflare: false`) path
+        // never starts containers, so Docker polling would be pointless.
+        plugins.push(containerLogsPlugin(resolved));
+
         // Honor remote-binding dev (`LUNORA_REMOTE` / `lunora.json` `remote`) on
         // the `vite dev` path too, exactly like `lunora dev`: materialize a temp
         // wrangler config with `"remote": true` on each eligible binding and
@@ -132,6 +156,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
 const VERSION = "0.0.0";
 
 export { default as codegenPlugin } from "./codegen-plugin";
+export { default as containerLogsPlugin } from "./container-logs-plugin";
 export type { ReconcileResult } from "./cron-sync";
 export { reconcileWranglerCrons } from "./cron-sync";
 export type { DetectedFramework, FrameworkClass, FrameworkDetection } from "./detect-framework";
@@ -152,8 +177,13 @@ export { buildWorkerEntrySource, CLASS_A_WIRING, frameworkComposePlugin, isAutoC
 export { default as logStreamPlugin } from "./log-stream-plugin";
 export type { PlanViteRemoteOptions, ViteRemotePlan } from "./remote-bindings-plugin";
 export { planViteRemoteBindings, remoteBindingsCleanupPlugin, withRemoteBindings } from "./remote-bindings-plugin";
+// The error→solution rule table itself lives in `@lunora/codegen` (shared with
+// the standalone `lunora dev` CLI); `@lunora/vite` only wraps it as an overlay
+// finder. Import `findLunoraSolution` / `LUNORA_SOLUTION_RULES` from `@lunora/codegen`.
+export type { Solution, SolutionFinder } from "./solution-finders";
+export { lunoraSolutionFinder, lunoraSolutionFinders } from "./solution-finders";
 export { buildStudioUrl, STUDIO_PATH, studioPlugin } from "./studio-plugin";
 export type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
 export { augmentWorkerStartupError, isWorkerEntryEvalError, withWorkerStartupHint, WORKER_STARTUP_HINT } from "./worker-startup-hint";
 export { wranglerValidatorPlugin } from "./wrangler-validator-plugin";
-export { lunora, VERSION };
+export { lunora, resolveOverlayOption, VERSION };

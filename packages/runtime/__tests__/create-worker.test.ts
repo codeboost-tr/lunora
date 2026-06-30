@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ExecutionContextLike, HttpActionContext, HttpRouterLike, Route } from "../src/create-worker";
-import { composeWorker, createWorker } from "../src/create-worker";
+import { composeWorker, createLunoraHandler, createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 
 interface ShardSpy {
@@ -262,6 +262,16 @@ describe("createWorker", () => {
         expect(route).toHaveBeenCalledTimes(1);
         expect(res.status).toBe(200);
         expect(shard.calls).toHaveLength(0);
+    });
+
+    it("with no `routes` key, an unmatched path reaches default dispatch and 404s", async () => {
+        expect.assertions(1);
+
+        const worker = createWorker({ shardDO: shard.namespace });
+
+        const res = await worker.fetch(new Request("https://app.example/nope"), {}, fakeContext);
+
+        expect(res.status).toBe(404);
     });
 
     it("prefers getByName when the namespace exposes it", async () => {
@@ -827,6 +837,24 @@ describe("createWorker — HTTP actions", () => {
         expect(shard.calls).toHaveLength(0);
     });
 
+    it("an empty `routes: {}` does not shadow a matching httpRouter route", async () => {
+        expect.assertions(2);
+
+        // The generated composed/app workers pass a literal `routes: {}` (never
+        // undefined); the construction-time check must treat that as "no routes"
+        // so the empty map can't intercept an httpRouter match.
+        const worker = createWorker({
+            httpRouter: honoApp((app) => app.get("/ping", () => new Response("pong", { status: 201 }))),
+            routes: {},
+            shardDO: shard.namespace,
+        });
+
+        const res = await worker.fetch(new Request("https://app.example/ping"), {}, fakeContext);
+
+        expect(res.status).toBe(201);
+        await expect(res.text()).resolves.toBe("pong");
+    });
+
     it("c.var.lunora.runMutation forwards an RPC envelope to the default shard and unwraps `{ result }`", async () => {
         expect.assertions(6);
 
@@ -1019,6 +1047,82 @@ describe("composeWorker — meta-framework composition (PLAN4 §2.2)", () => {
         expect(shard.calls).toHaveLength(1);
 
         errorSpy.mockRestore();
+    });
+});
+
+describe("createLunoraHandler — framework-neutral mount seam", () => {
+    let shard: ShardSpy;
+
+    beforeEach(() => {
+        shard = createShardSpy();
+    });
+
+    it("defaults shardDO to env.SHARD and forwards /_lunora/rpc", async () => {
+        expect.assertions(2);
+
+        const handler = createLunoraHandler();
+
+        const res = await handler(
+            new Request("https://app.example/_lunora/rpc", { body: JSON.stringify({ args: {}, functionPath: "x:y" }), method: "POST" }),
+            { SHARD: shard.namespace },
+            fakeContext,
+        );
+
+        expect(res.status).toBe(200);
+        expect(shard.calls).toHaveLength(1);
+    });
+
+    it("honours an explicit shardDO over env.SHARD", async () => {
+        expect.assertions(2);
+
+        const ignored = createShardSpy();
+        const handler = createLunoraHandler({ shardDO: shard.namespace });
+
+        const res = await handler(
+            new Request("https://app.example/_lunora/rpc", { body: JSON.stringify({ args: {}, functionPath: "x:y" }), method: "POST" }),
+            { SHARD: ignored.namespace },
+            fakeContext,
+        );
+
+        expect(res.status).toBe(200);
+        expect(ignored.calls).toHaveLength(0);
+    });
+
+    it("supports an (env) => options factory", async () => {
+        expect.assertions(1);
+
+        const handler = createLunoraHandler((env) => {
+            return { shardDO: (env as { CUSTOM: ShardNamespaceLike }).CUSTOM };
+        });
+
+        const res = await handler(
+            new Request("https://app.example/_lunora/rpc", { body: JSON.stringify({ args: {}, functionPath: "x:y" }), method: "POST" }),
+            { CUSTOM: shard.namespace },
+            fakeContext,
+        );
+
+        expect(res.status).toBe(200);
+    });
+
+    it("defaults the ExecutionContext when the host omits one", async () => {
+        expect.assertions(1);
+
+        const handler = createLunoraHandler({ shardDO: shard.namespace });
+
+        const res = await handler(
+            new Request("https://app.example/_lunora/rpc", { body: JSON.stringify({ args: {}, functionPath: "x:y" }), method: "POST" }),
+            {},
+        );
+
+        expect(res.status).toBe(200);
+    });
+
+    it("throws a clear error when no shard namespace resolves", () => {
+        expect.assertions(1);
+
+        const handler = createLunoraHandler();
+
+        expect(() => handler(new Request("https://app.example/_lunora/rpc", { method: "POST" }), {})).toThrow(/no shard Durable Object namespace/);
     });
 });
 

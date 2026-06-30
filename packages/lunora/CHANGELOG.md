@@ -1,0 +1,377 @@
+## lunorash [1.0.0-alpha.44](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.43...lunorash%401.0.0-alpha.44) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.44
+* **@lunora/client:** upgraded to 1.0.0-alpha.9
+* **@lunora/do:** upgraded to 1.0.0-alpha.13
+
+## lunorash [1.0.0-alpha.43](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.42...lunorash%401.0.0-alpha.43) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.43
+* **@lunora/client:** upgraded to 1.0.0-alpha.8
+* **@lunora/do:** upgraded to 1.0.0-alpha.12
+
+## lunorash [1.0.0-alpha.42](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.41...lunorash%401.0.0-alpha.42) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.42
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.9
+
+## lunorash [1.0.0-alpha.41](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.40...lunorash%401.0.0-alpha.41) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.41
+* **@lunora/client:** upgraded to 1.0.0-alpha.7
+* **@lunora/do:** upgraded to 1.0.0-alpha.11
+
+## lunorash [1.0.0-alpha.40](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.39...lunorash%401.0.0-alpha.40) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.40
+* **@lunora/do:** upgraded to 1.0.0-alpha.10
+
+## lunorash [1.0.0-alpha.39](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.38...lunorash%401.0.0-alpha.39) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.39
+* **@lunora/client:** upgraded to 1.0.0-alpha.6
+
+## lunorash [1.0.0-alpha.38](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.37...lunorash%401.0.0-alpha.38) (2026-06-30)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.38
+* **@lunora/client:** upgraded to 1.0.0-alpha.5
+* **@lunora/do:** upgraded to 1.0.0-alpha.9
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.8
+* **@lunora/server:** upgraded to 1.0.0-alpha.7
+
+## lunorash [1.0.0-alpha.37](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.36...lunorash%401.0.0-alpha.37) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.37
+
+## lunorash [1.0.0-alpha.36](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.35...lunorash%401.0.0-alpha.36) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.36
+
+## lunorash [1.0.0-alpha.35](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.34...lunorash%401.0.0-alpha.35) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.35
+* **@lunora/do:** upgraded to 1.0.0-alpha.8
+* **@lunora/flags:** upgraded to 1.0.0-alpha.1
+
+## lunorash [1.0.0-alpha.34](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.33...lunorash%401.0.0-alpha.34) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.34
+* **@lunora/client:** upgraded to 1.0.0-alpha.4
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.7
+
+## lunorash [1.0.0-alpha.33](https://github.com/anolilab/lunora/compare/lunorash%401.0.0-alpha.32...lunorash%401.0.0-alpha.33) (2026-06-29)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.33
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.6
+* **@lunora/server:** upgraded to 1.0.0-alpha.6
+
+## lunorash [1.0.0-alpha.32](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.31...lunorash@1.0.0-alpha.32) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.32
+
+## lunorash [1.0.0-alpha.31](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.30...lunorash@1.0.0-alpha.31) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.31
+
+## lunorash [1.0.0-alpha.30](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.29...lunorash@1.0.0-alpha.30) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.30
+
+## lunorash [1.0.0-alpha.29](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.28...lunorash@1.0.0-alpha.29) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.29
+
+## lunorash [1.0.0-alpha.28](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.27...lunorash@1.0.0-alpha.28) (2026-06-28)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.28
+* **@lunora/do:** upgraded to 1.0.0-alpha.7
+
+## lunorash [1.0.0-alpha.27](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.26...lunorash@1.0.0-alpha.27) (2026-06-27)
+
+### Features
+
+* **queue:** add queues, pipelines, secrets bindings + studio queues page ([#30](https://github.com/anolilab/lunora/issues/30)) ([131460c](https://github.com/anolilab/lunora/commit/131460c5826f2ef600fa0ef81248ede91835dd0c)), closes [#29](https://github.com/anolilab/lunora/issues/29) [#31](https://github.com/anolilab/lunora/issues/31) [visulima#714](https://github.com/visulima/visulima/issues/714)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.27
+* **@lunora/client:** upgraded to 1.0.0-alpha.3
+* **@lunora/do:** upgraded to 1.0.0-alpha.6
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.5
+* **@lunora/server:** upgraded to 1.0.0-alpha.5
+* **@lunora/values:** upgraded to 1.0.0-alpha.3
+
+## lunorash [1.0.0-alpha.26](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.25...lunorash@1.0.0-alpha.26) (2026-06-27)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.26
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.4
+* **@lunora/server:** upgraded to 1.0.0-alpha.4
+
+## lunorash [1.0.0-alpha.25](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.24...lunorash@1.0.0-alpha.25) (2026-06-27)
+
+### Miscellaneous Chores
+
+* update our og pacakge image ([63e6811](https://github.com/anolilab/lunora/commit/63e6811e2dfb94bc2cc38c05292b527e884660b5))
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.25
+* **@lunora/do:** upgraded to 1.0.0-alpha.5
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.3
+* **@lunora/server:** upgraded to 1.0.0-alpha.3
+* **@lunora/values:** upgraded to 1.0.0-alpha.2
+
+## lunorash [1.0.0-alpha.24](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.23...lunorash@1.0.0-alpha.24) (2026-06-26)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.24
+
+## lunorash [1.0.0-alpha.23](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.22...lunorash@1.0.0-alpha.23) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.23
+
+## lunorash [1.0.0-alpha.22](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.21...lunorash@1.0.0-alpha.22) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.22
+
+## lunorash [1.0.0-alpha.21](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.20...lunorash@1.0.0-alpha.21) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.21
+
+## lunorash [1.0.0-alpha.20](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.19...lunorash@1.0.0-alpha.20) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.20
+
+## lunorash [1.0.0-alpha.19](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.18...lunorash@1.0.0-alpha.19) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.19
+
+## lunorash [1.0.0-alpha.18](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.17...lunorash@1.0.0-alpha.18) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.18
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.2
+
+## lunorash [1.0.0-alpha.17](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.16...lunorash@1.0.0-alpha.17) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.17
+
+## lunorash [1.0.0-alpha.16](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.15...lunorash@1.0.0-alpha.16) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.16
+
+## lunorash [1.0.0-alpha.15](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.14...lunorash@1.0.0-alpha.15) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.15
+
+## lunorash [1.0.0-alpha.14](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.13...lunorash@1.0.0-alpha.14) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.14
+
+## lunorash [1.0.0-alpha.13](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.12...lunorash@1.0.0-alpha.13) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.13
+
+## lunorash [1.0.0-alpha.12](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.11...lunorash@1.0.0-alpha.12) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.12
+
+## lunorash [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.10...lunorash@1.0.0-alpha.11) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.11
+* **@lunora/server:** upgraded to 1.0.0-alpha.2
+
+## lunorash [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.9...lunorash@1.0.0-alpha.10) (2026-06-25)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.10
+
+## lunorash [1.0.0-alpha.9](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.8...lunorash@1.0.0-alpha.9) (2026-06-24)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.9
+
+## lunorash [1.0.0-alpha.8](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.7...lunorash@1.0.0-alpha.8) (2026-06-24)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.8
+* **@lunora/client:** upgraded to 1.0.0-alpha.2
+* **@lunora/do:** upgraded to 1.0.0-alpha.4
+
+## lunorash [1.0.0-alpha.7](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.6...lunorash@1.0.0-alpha.7) (2026-06-23)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.7
+
+## lunorash [1.0.0-alpha.6](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.5...lunorash@1.0.0-alpha.6) (2026-06-23)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.6
+
+## lunorash [1.0.0-alpha.5](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.4...lunorash@1.0.0-alpha.5) (2026-06-22)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.5
+
+## lunorash [1.0.0-alpha.4](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.3...lunorash@1.0.0-alpha.4) (2026-06-22)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.4
+
+## lunorash [1.0.0-alpha.3](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.2...lunorash@1.0.0-alpha.3) (2026-06-22)
+
+### Miscellaneous Chores
+
+* **deps:** wire fallow into every package ([896a81d](https://github.com/anolilab/lunora/commit/896a81d39a064293234bba3b734cde1036e81a67))
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.3
+
+## lunorash [1.0.0-alpha.2](https://github.com/anolilab/lunora/compare/lunorash@1.0.0-alpha.1...lunorash@1.0.0-alpha.2) (2026-06-22)
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.2
+* **@lunora/do:** upgraded to 1.0.0-alpha.2
+
+## lunorash 1.0.0-alpha.1 (2026-06-21)
+
+### Features
+
+* publish all packages publicly for the initial alpha release ([91781b4](https://github.com/anolilab/lunora/commit/91781b485bf7a9891805c6851fe393de5f87ef40))
+
+### Miscellaneous Chores
+
+* lunora start ([786b573](https://github.com/anolilab/lunora/commit/786b5735d986bca4df64ccf642273a085bf7d574))
+* normalize package.json key order ([d7a25f0](https://github.com/anolilab/lunora/commit/d7a25f00e0f665dd113ad17e98081b9bd69a1989))
+
+### Tests
+
+* fix re-export timeout, browser CI assertion, and skip hanging suites ([2d01f17](https://github.com/anolilab/lunora/commit/2d01f172f3038cb34c7db5cca08915b496206e82))
+
+### Continuous Integration
+
+* wire app codegen + build prereqs and stop caching tracked templates ([f61c02f](https://github.com/anolilab/lunora/commit/f61c02fe033cc0a2a4df32b4570b829857642a80))
+
+
+### Dependencies
+
+* **@lunora/cli:** upgraded to 1.0.0-alpha.1
+* **@lunora/client:** upgraded to 1.0.0-alpha.1
+* **@lunora/do:** upgraded to 1.0.0-alpha.1
+* **@lunora/runtime:** upgraded to 1.0.0-alpha.1
+* **@lunora/server:** upgraded to 1.0.0-alpha.1
+* **@lunora/values:** upgraded to 1.0.0-alpha.1

@@ -3,19 +3,25 @@ export { CodegenDiagnosticError, diagnosticAt } from "./diagnostics";
 export { default as discoverAuthApiCalls } from "./discover-authapi-calls";
 export { CONTAINERS_FILENAME, discoverContainers } from "./discover-containers";
 export { default as discoverCrons } from "./discover-crons";
+export { discoverFlags, FLAGS_FILENAME } from "./discover-flags";
 export { discoverFunctions } from "./discover-functions";
 export { default as discoverHttpRoutes } from "./discover-http-routes";
 export { default as discoverInserts } from "./discover-inserts";
 export { default as discoverMaskProcedures } from "./discover-mask-procedures";
 export { default as discoverMigrations } from "./discover-migrations";
+export { discoverMutators, MUTATORS_FILENAME } from "./discover-mutators";
 export { default as discoverNondeterministicCalls } from "./discover-nondeterministic-calls";
 export { default as discoverQueries } from "./discover-queries";
+export { discoverQueues, QUEUES_FILENAME } from "./discover-queues";
+export { default as discoverR2sqlCalls } from "./discover-r2sql-calls";
 export { discoverRlsMetadata, default as discoverRlsProcedures } from "./discover-rls-procedures";
 export { default as discoverSchema } from "./discover-schema";
+export { discoverShapes, SHAPES_FILENAME } from "./discover-shapes";
 export { default as discoverStorageRulesMetadata } from "./discover-storage-rules";
 export { discoverWorkflows, WORKFLOWS_FILENAME } from "./discover-workflows";
 export {
     emitApi,
+    emitCollections,
     emitContainers,
     emitCrons,
     emitDataModel,
@@ -34,19 +40,24 @@ export type {
     AuthApiCallIR,
     ContainerIR,
     CronJobIR,
+    FlagsIR,
     FunctionIR,
     HttpRouteIR,
     IndexIR,
     InsertWriteIR,
     MaskProcedureIR,
     MigrationIR,
+    MutatorIR,
     ProjectIR,
     QueryReadIR,
+    QueueIR,
+    R2sqlCallIR,
     RlsMetadataIR,
     RlsPolicyIR,
     RlsProcedureIR,
     RlsRoleIR,
     SchemaIR,
+    ShapeIR,
     StorageRuleIR,
     StorageRulesMetadataIR,
     TableIR,
@@ -81,6 +92,8 @@ export {
 } from "./schema-drift";
 export { schemaFromIr } from "./schema-from-ir";
 export { LUNORA_ERROR_CODES, validatorIrToJsonSchema } from "./schema-ir";
+export type { LunoraSolution, LunoraSolutionRule } from "./solutions";
+export { findLunoraSolution, LUNORA_SOLUTION_RULES } from "./solutions";
 export type { Finding } from "@lunora/advisor";
 
 export const VERSION = "0.0.0";

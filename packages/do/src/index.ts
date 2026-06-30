@@ -29,6 +29,7 @@ export type {
     RestrictableQueryOptions,
 } from "./aggregates";
 export { CountRlsUnsupportedError, mergeWhere, planAggregateLookup, selectIndexForAggregate, selectIndexForCount, selectIndexForGroupBy } from "./aggregates";
+export type { AuditEntry } from "./audit-log";
 export type { AuthMetrics, AuthMetricsBucket, RecordAuthEventInput } from "./auth-metrics";
 export {
     AUTH_METRICS_BUCKET_MS,
@@ -108,17 +109,20 @@ export {
 export type {
     AdvisoriesResult,
     AdvisoryFinding,
-    AuditEntry,
     AuditLogResult,
     ColumnMeta,
     DeployInfo,
     FacetColumnOptions,
     FacetColumnResult,
     FacetValue,
+    FlagEvaluation,
+    FlagsResult,
     FunctionCallStat,
     FunctionStatsResult,
     MaskColumnMetadata,
     MaskPoliciesResult,
+    QueueMetadata,
+    QueuesResult,
     ReadTablePageOptions,
     RlsPoliciesResult,
     RlsPolicyMetadata,
@@ -139,7 +143,16 @@ export type {
     WorkflowMetadata,
     WorkflowsResult,
 } from "./introspect";
-export { ADMIN_FUNCTION_PREFIX, ADMIN_FUNCTIONS, facetColumn, listTables, readTablePage, RELATION_FUNCTION_PREFIX, selectMatchingIds } from "./introspect";
+export {
+    ADMIN_FUNCTION_PREFIX,
+    ADMIN_FUNCTIONS,
+    facetColumn,
+    FLAGS_FUNCTION_PREFIX,
+    listTables,
+    readTablePage,
+    RELATION_FUNCTION_PREFIX,
+    selectMatchingIds,
+} from "./introspect";
 export type { LogEntry, LogLevel } from "./log-buffer";
 export { LogBuffer } from "./log-buffer";
 export type { CapturedMailRow, RecordMailInput } from "./mail-catcher";
@@ -148,7 +161,7 @@ export { default as NotFoundError } from "./not-found-error";
 export type { PitrBookmarkResult, PitrRestoreArgs, PitrRestoreResult, PitrStorage } from "./pitr";
 export { armRestore, readBookmark } from "./pitr";
 export type { OrderByInput, OrderKey, QueryArgs, QueryPage, SortDirection } from "./query-args";
-export { buildSeekWhere, decodeCursor, encodeCursor, normalizeOrderKeys } from "./query-args";
+export { applySelect, buildSeekWhere, decodeCursor, encodeCursor, normalizeOrderKeys, softDeleteScope } from "./query-args";
 export type {
     RankDirection,
     RankIndexDefinitionLike,
@@ -168,13 +181,14 @@ export { serveRelationFanout } from "./relation-fanout";
 export type { ResolveRelationPredicatesOptions } from "./relation-predicates";
 export {
     assertFlatPredicate,
+    assertShapeShardable,
     containsRelationPredicate,
     DEFAULT_MAX_RELATION_KEYS,
     isRelationPredicate,
     resolveRelationPredicates,
 } from "./relation-predicates";
 export type { ApplyOnDeleteOptions, NestedWith, OnDeleteActionLike, RelationDefinitionLike, ResolveWithOptions, WithInput } from "./relations";
-export { applyOnDelete, resolveWith, runRowValidators } from "./relations";
+export { applyOnDelete, fanOutScalarCounts, resolveWith, runRowValidators } from "./relations";
 export type { LogEventInput } from "./request-log";
 export { guardWriter, RLS_UNWRAP_SYMBOL, RlsRequiredError } from "./rls-guard";
 export { buildFtsMatch, ftsTableName, scoreDocument, stringifySearchText, tokenizeSearch } from "./search-text";
@@ -227,7 +241,7 @@ export type {
     TriggerTimingLike,
 } from "./triggers";
 export { hasTrigger, runTriggers } from "./triggers";
-export type { MutationDelta, RpcRequest, SocketAttachment, SubscriptionEnvelope, SubscriptionQuery } from "./types";
+export type { MutationDelta, RpcRequest, ShapeSubscriptionQuery, SocketAttachment, SubscriptionEnvelope, SubscriptionQuery } from "./types";
 export type { WhereSqlStrategy } from "./where-sql";
 export { compileWhereSql } from "./where-sql";
 export type { FieldOperators, WhereInput } from "./where-types";

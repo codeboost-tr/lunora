@@ -4,6 +4,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { diagnosticAt } from "./diagnostics";
 import type { IndexIR, RankIndexIR, RankSortKeyIR, RelationIR, SchemaIR, SearchIndexIR, TableIR, ValidatorIR, VectorIndexIR } from "./ir";
 import { parseObjectShape } from "./parse-validator";
+import { resolvePackageExtension } from "./resolve-package-extension";
 
 const VECTOR_METRICS = new Set(["cosine", "dot-product", "euclidean"]);
 const ON_DELETE_ACTIONS = new Set(["cascade", "restrict", "set null"]);
@@ -314,8 +315,26 @@ interface TableBuilderAccumulator {
     relations: RelationIR[];
     searchIndexes: SearchIndexIR[];
     shardMode: TableIR["shardMode"];
+    softDelete?: { field: string };
     vectorIndexes: VectorIndexIR[];
 }
+
+/** Read the marker-column name off a `.softDelete({ field })` options arg; defaults to `deletedAt`. */
+const softDeleteFieldOf = (optionsArgument: Node | undefined): string => {
+    if (optionsArgument && Node.isObjectLiteralExpression(optionsArgument)) {
+        const fieldProperty = optionsArgument.getProperty("field");
+
+        if (fieldProperty && Node.isPropertyAssignment(fieldProperty)) {
+            const initializer = fieldProperty.getInitializer();
+
+            if (initializer && Node.isStringLiteral(initializer)) {
+                return initializer.getLiteralText();
+            }
+        }
+    }
+
+    return "deletedAt";
+};
 
 /** Apply one chained method call (`.index`, `.shardBy`, …) to the accumulator. */
 const applyTableMethod = (accumulator: TableBuilderAccumulator, method: string, args: ReadonlyArray<Node>, name: string): void => {
@@ -365,6 +384,14 @@ const applyTableMethod = (accumulator: TableBuilderAccumulator, method: string, 
             const field = args[0];
 
             accumulator.shardMode = { field: field && Node.isStringLiteral(field) ? field.getLiteralText() : "_unknown_", kind: "shardBy" };
+
+            break;
+        }
+
+        case "softDelete": {
+            // `.softDelete()` or `.softDelete({ field: "removedAt" })` — read the
+            // optional marker-column name off the options object (default `deletedAt`).
+            accumulator.softDelete = { field: softDeleteFieldOf(args[0]) };
 
             break;
         }
@@ -420,6 +447,14 @@ const parseTableBuilder = (expression: Expression, name: string): TableIR => {
         }
     }
 
+    // `.softDelete()` injects the marker column into the shape (mirrors the
+    // runtime builder) so `Doc_*`/`Insert_*` carry it — optional + nullable
+    // (`number | null | undefined`), absent on a live row. The user's own
+    // declaration of the column wins (matches the runtime `if (!(field in shape))`).
+    if (accumulator.softDelete && !(accumulator.softDelete.field in shape)) {
+        shape = { ...shape, [accumulator.softDelete.field]: { inner: { kind: "number" }, kind: "optional" } };
+    }
+
     return {
         externallyManaged: accumulator.externallyManaged,
         globalBackend: accumulator.shardMode === "global" ? (accumulator.globalBackend ?? "d1") : undefined,
@@ -430,6 +465,7 @@ const parseTableBuilder = (expression: Expression, name: string): TableIR => {
         searchIndexes: accumulator.searchIndexes,
         shape,
         shardMode: accumulator.shardMode,
+        softDelete: accumulator.softDelete,
         vectorIndexes: accumulator.vectorIndexes,
     };
 };
@@ -588,14 +624,56 @@ const isInlineExtensionCall = (argument: TsNode): argument is CallExpression => 
     return Node.isIdentifier(callee) && callee.getText() === "defineSchemaExtension";
 };
 
-/** The identifier to resolve for an identifier / property-access `.extend(...)` argument, or `undefined`. */
+/**
+ * The identifier to resolve for an identifier / property-access `.extend(...)`
+ * argument, or `undefined`. For `.extend(plugin.extension)` we resolve the
+ * RECEIVER (`plugin`), NOT the `.extension` name: a `definePlugin(...)` /
+ * `defineSchemaExtension(...)` value has a return TYPE (declared in
+ * `@lunora/server`) whose `extension` field would send symbol-resolution into
+ * that package's `.d.ts`, losing the local object literal. Following the receiver
+ * keeps us on the project's own `const plugin = definePlugin(...)` declaration,
+ * which we then navigate structurally in {@link nextExpressionFromDeclaration}.
+ */
 const extensionTargetIdentifier = (argument: TsNode): TsNode | undefined => {
     if (Node.isIdentifier(argument)) {
         return argument;
     }
 
     if (Node.isPropertyAccessExpression(argument)) {
-        return argument.getNameNode();
+        const receiver = argument.getExpression();
+
+        return Node.isIdentifier(receiver) ? receiver : undefined;
+    }
+
+    return undefined;
+};
+
+/**
+ * The object literal a plugin/extension value exposes its properties on: the
+ * literal itself (`const p = { extension: … }`), or the config object passed to a
+ * `definePlugin("key", { extension: … })` wrapper (the shape the registry's
+ * `ratelimit`/`presence` items ship). Returns `undefined` for anything else.
+ */
+const pluginConfigObject = (expression: Expression): ObjectLiteralExpression | undefined => {
+    if (Node.isObjectLiteralExpression(expression)) {
+        return expression;
+    }
+
+    if (Node.isCallExpression(expression)) {
+        const callee = expression.getExpression();
+        let name: string | undefined;
+
+        if (Node.isIdentifier(callee)) {
+            name = callee.getText();
+        } else if (Node.isPropertyAccessExpression(callee)) {
+            name = callee.getName();
+        }
+
+        if (name === "definePlugin") {
+            const configArgument = expression.getArguments()[1];
+
+            return configArgument && Node.isObjectLiteralExpression(configArgument) ? configArgument : undefined;
+        }
     }
 
     return undefined;
@@ -618,17 +696,21 @@ const extensionTargetIdentifier = (argument: TsNode): TsNode | undefined => {
  * the declaration carries nothing further to follow.
  */
 const nextExpressionFromDeclaration = (declaration: TsNode, argument: TsNode): Expression | undefined => {
-    // `const myExt = defineSchemaExtension(...)` or
-    // `const plugin = { extension: defineSchemaExtension(...) }`.
+    // `const myExt = defineSchemaExtension(...)`,
+    // `const plugin = { extension: defineSchemaExtension(...) }`, or
+    // `const plugin = definePlugin("key", { extension: defineSchemaExtension(...) })`.
     const initializer = declarationInitializer(declaration);
 
     if (!initializer) {
         return undefined;
     }
 
-    // For `.extend(plugin.extension)`, dig into the object's named property.
-    if (Node.isPropertyAccessExpression(argument) && Node.isObjectLiteralExpression(initializer)) {
-        return objectPropertyInitializer(initializer, argument.getName());
+    // For `.extend(plugin.extension)`, dig the named property off the plugin's
+    // config object — unwrapping a `definePlugin(...)` wrapper when present.
+    if (Node.isPropertyAccessExpression(argument)) {
+        const configObject = pluginConfigObject(initializer);
+
+        return configObject ? objectPropertyInitializer(configObject, argument.getName()) : undefined;
     }
 
     return initializer;
@@ -742,20 +824,27 @@ interface MergedExtension {
     vectorIndexes: VectorIndexIR[];
 }
 
-/** Apply runtime namespacing (table prefixing + intra-extension reference rewrite) to one resolved extension. */
-const mergeExtension = (key: string, options: ObjectLiteralExpression): MergedExtension => {
-    const bareTables = parseExtensionTables(options);
+/**
+ * Apply runtime namespacing (table prefixing + intra-extension reference
+ * rewrite) to an extension's BARE tables + standalone vector indexes — the step
+ * shared by the AST path and the package-runtime path ({@link resolvePackageExtension}).
+ */
+const namespaceExtension = (key: string, bareTables: ReadonlyArray<TableIR>, bareVectorIndexes: ReadonlyArray<VectorIndexIR>): MergedExtension => {
     const bareNames = new Set(bareTables.map((table) => table.name));
     const tables = bareTables.map((table) => namespaceExtensionTable(table, key, bareNames));
 
     // Standalone vector indexes carry their own bare map key plus a `table`
     // reference; prefix both, matching the runtime merge.
-    const vectorIndexes = parseExtensionVectorIndexes(options).map((index) => {
+    const vectorIndexes = bareVectorIndexes.map((index) => {
         return { ...index, name: prefixTableName(key, index.name), table: rewriteReference(index.table, key, bareNames) };
     });
 
     return { tables, vectorIndexes };
 };
+
+/** Apply runtime namespacing to one AST-resolved `defineSchemaExtension(...)` options object. */
+const mergeExtension = (key: string, options: ObjectLiteralExpression): MergedExtension =>
+    namespaceExtension(key, parseExtensionTables(options), parseExtensionVectorIndexes(options));
 
 /**
  * Resolve + merge one `.extend(...)` call into a {@link MergedExtension}, or
@@ -763,7 +852,7 @@ const mergeExtension = (key: string, options: ObjectLiteralExpression): MergedEx
  * local sources or is malformed. Mirrors how codegen elsewhere warns rather
  * than crashing on inputs it can't statically resolve.
  */
-const mergeExtendCall = (extendCall: CallExpression): MergedExtension | undefined => {
+const mergeExtendCall = (extendCall: CallExpression, projectRoot: string | undefined): MergedExtension | undefined => {
     const extendArgument = extendCall.getArguments()[0];
 
     if (!extendArgument) {
@@ -773,9 +862,21 @@ const mergeExtendCall = (extendCall: CallExpression): MergedExtension | undefine
     const resolved = resolveSchemaExtensionCall(extendArgument);
 
     if (!resolved) {
-        // eslint-disable-next-line no-console -- codegen surfaces a clear, actionable warning when an extension cannot be resolved locally.
+        // AST resolution bailed (the extension lives in a published package, only
+        // a `.d.ts` is reachable). When we know the project root, fall back to
+        // importing the package and introspecting its runtime extension value
+        // (Plan 056). Returns `undefined` on any failure → the warn+skip below.
+        if (projectRoot !== undefined) {
+            const fromPackage = resolvePackageExtension(extendArgument, projectRoot);
+
+            if (fromPackage) {
+                return namespaceExtension(fromPackage.key, fromPackage.bareTables, fromPackage.bareVectorIndexes);
+            }
+        }
+
+        // eslint-disable-next-line no-console -- codegen surfaces a clear, actionable warning when an extension cannot be resolved.
         console.warn(
-            `@lunora/codegen: skipping \`.extend(${extendArgument.getText()})\` — its \`defineSchemaExtension(...)\` definition could not be resolved from local sources (cross-package node_modules/.d.ts resolution is a deferred phase). Extension tables will be absent from the generated types.`,
+            `@lunora/codegen: skipping \`.extend(${extendArgument.getText()})\` — its \`defineSchemaExtension(...)\` could not be resolved from local sources, and ${projectRoot === undefined ? "no project root was available to resolve the package" : "the package could not be imported/introspected"}. Extension tables will be absent from the generated types.`,
         );
 
         return undefined;
@@ -830,6 +931,55 @@ const extendCallsOf = (defineSchemaCall: CallExpression): CallExpression[] => {
     return calls;
 };
 
+/** Recognised Cloudflare DO data-residency jurisdictions — the literals a `.jurisdiction("…")` call may carry. */
+const JURISDICTIONS = new Set<SchemaIR["jurisdiction"]>(["eu", "fedramp", "us"]);
+
+/**
+ * Walk the builder chain wrapping a `defineSchema(...)` call for a
+ * `.jurisdiction("…")` link and return its string-literal argument. Mirrors
+ * {@link extendCallsOf}'s parent-walk so the call is found regardless of where
+ * it sits in the chain (`defineSchema(...).rls(...).jurisdiction("us").extend(...)`).
+ * Returns `undefined` when absent; throws on an unrecognised literal so a typo
+ * fails loudly rather than emitting an invalid jurisdiction.
+ */
+const jurisdictionOf = (defineSchemaCall: CallExpression): SchemaIR["jurisdiction"] => {
+    let current: TsNode = defineSchemaCall;
+
+    for (;;) {
+        const parent = current.getParent();
+
+        if (!parent || !Node.isPropertyAccessExpression(parent)) {
+            break;
+        }
+
+        const callParent = parent.getParent();
+
+        if (!callParent || !Node.isCallExpression(callParent)) {
+            break;
+        }
+
+        if (parent.getName() === "jurisdiction") {
+            const argument = callParent.getArguments()[0];
+
+            if (!argument || !Node.isStringLiteral(argument)) {
+                throw diagnosticAt(callParent, '`.jurisdiction(...)` expects a string literal ("eu", "us", or "fedramp")');
+            }
+
+            const value = argument.getLiteralText() as SchemaIR["jurisdiction"];
+
+            if (!JURISDICTIONS.has(value)) {
+                throw diagnosticAt(argument, `unknown jurisdiction ${JSON.stringify(value)} — expected "eu", "us", or "fedramp"`);
+            }
+
+            return value;
+        }
+
+        current = callParent;
+    }
+
+    return undefined;
+};
+
 /** Parse the base `defineSchema({ table: defineTable(...) })` object literal into {@link TableIR}s. */
 const parseBaseTables = (object: ObjectLiteralExpression): TableIR[] => {
     const tables: TableIR[] = [];
@@ -860,12 +1010,12 @@ const parseBaseTables = (object: ObjectLiteralExpression): TableIR[] => {
  * Cross-package extensions (only reachable as a `.d.ts`) are skipped with a
  * warning — a deferred phase. Throws on a real post-prefix table collision.
  */
-const applyExtensions = (defineSchemaCall: CallExpression, tables: TableIR[]): VectorIndexIR[] => {
+const applyExtensions = (defineSchemaCall: CallExpression, tables: TableIR[], projectRoot: string | undefined): VectorIndexIR[] => {
     const existingTableNames = new Set(tables.map((table) => table.name));
     const vectorIndexes: VectorIndexIR[] = [];
 
     for (const extendCall of extendCallsOf(defineSchemaCall)) {
-        const merged = mergeExtendCall(extendCall);
+        const merged = mergeExtendCall(extendCall, projectRoot);
 
         if (!merged) {
             continue;
@@ -893,7 +1043,7 @@ const applyExtensions = (defineSchemaCall: CallExpression, tables: TableIR[]): V
  * Load `&lt;projectRoot>/lunora/schema.ts`, find `defineSchema({...})`, and
  * return a structural IR. Throws if the file or call cannot be found.
  */
-const discoverSchema = (project: Project, schemaPath: string): SchemaIR => {
+const discoverSchema = (project: Project, schemaPath: string, projectRoot?: string): SchemaIR => {
     const file: SourceFile = project.addSourceFileAtPath(schemaPath);
 
     const defineSchemaCall = file.getDescendantsOfKind(SyntaxKind.CallExpression).find((call) => {
@@ -921,13 +1071,13 @@ const discoverSchema = (project: Project, schemaPath: string): SchemaIR => {
 
     // Merge chained `.extend(...)` extensions, mutating `tables` and collecting
     // their standalone vector indexes.
-    const extensionStandaloneVectorIndexes = applyExtensions(defineSchemaCall, tables);
+    const extensionStandaloneVectorIndexes = applyExtensions(defineSchemaCall, tables, projectRoot);
 
     // Flatten inline Shape A indexes (hoisted with their owning table) plus Shape B
     // plus extension-contributed standalone vector indexes.
     const vectorIndexes: VectorIndexIR[] = [...tables.flatMap((table) => table.vectorIndexes), ...standaloneVectorIndexes, ...extensionStandaloneVectorIndexes];
 
-    return { tables, vectorIndexes };
+    return { jurisdiction: jurisdictionOf(defineSchemaCall), tables, vectorIndexes };
 };
 
 export default discoverSchema;

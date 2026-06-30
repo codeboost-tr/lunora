@@ -11,12 +11,15 @@
 export type {
     ContainerAccessor,
     ContainerBindingSpec,
+    ContainerEgressControls,
     ContainerHandle,
     ContainerInstanceHandle,
     ContainerInstanceState,
     ContainerNamespaceLike,
     ContainerStartOptions,
     ContainerTestHandler,
+    DurableObjectJurisdiction,
+    InstanceRetryOptions,
     PoolOptions,
 } from "./client";
 export { createContainerContext, createContainerTestContext } from "./client";
@@ -35,6 +38,7 @@ export type {
     ContainerDefinition,
     ContainerImageSource,
     ContainerInstanceType,
+    ContainerReadinessCheck,
     ContainerRollout,
     CustomContainerInstanceType,
     NamedContainerInstanceType,

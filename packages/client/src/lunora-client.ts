@@ -1,9 +1,13 @@
+import { stableStringify } from "../../../shared/stable-key";
 import createInMemoryBookmarkStorage from "./bookmark";
 import { applyDelta, isMutationDelta } from "./delta-merge";
+import Listeners from "./listeners";
 import type { OptimisticUpdate } from "./local-store";
 import { createLocalStore } from "./local-store";
 import type { QueuedMutation } from "./offline-queue";
 import { nextId, OfflineQueue, reportPersistenceError } from "./offline-queue";
+import type { OptimisticLayerHandle } from "./optimistic-layers";
+import { applyOptimisticLayer, dropConfirmedLayers, foldOptimistic, notifySubscription } from "./optimistic-layers";
 import { queryCacheKey } from "./query-cache";
 import type { ReconnectCalculator } from "./reconnect";
 import { createReconnect } from "./reconnect";
@@ -29,18 +33,24 @@ import type {
     GlobalTableInfo,
     GlobalTablePage,
     LunoraClientOptions,
+    OutboxSink,
     PersistenceAdapter,
     PersistenceErrorContext,
     QueryCacheAdapter,
     ReconnectOptions,
     ReturnOf,
+    RowOp,
     RpcResponseBody,
     ScheduleRecord,
     SchedulerStatus,
     ServerDataMessage,
     ServerErrorMessage,
     ServerMessage,
+    ServerPokeEndMessage,
+    ServerPokePartMessage,
+    ServerPokeStartMessage,
     ServerResumeMessage,
+    ServerSettledMessage,
     ServerWhisperMessage,
     ShardTrafficResult,
     StorageListPage,
@@ -62,6 +72,28 @@ const WS_PATH = "/_lunora/ws";
 const bucketQuery = (bucket?: string): string => (bucket === undefined || bucket === "" ? "" : `&bucket=${encodeURIComponent(bucket)}`);
 
 /**
+ * Unwind a LIFO stack of optimistic-update rollbacks, most-recent first, so a
+ * stacked update on the same subscription restores the immediately-prior value
+ * rather than clobbering a newer still-pending optimistic value.
+ */
+const rollbackOptimistic = (optimisticRollbacks: (() => void)[]): void => {
+    for (let index = optimisticRollbacks.length - 1; index >= 0; index -= 1) {
+        optimisticRollbacks[index]?.();
+    }
+};
+
+/** Apply a shape's buffered row-ops to its keyed view in order: a delete removes the key, an upsert sets it (a value-less upsert is skipped — membership-only signal). */
+const applyRowOpsToView = (rows: Map<string, Record<string, unknown>>, ops: RowOp[]): void => {
+    for (const op of ops) {
+        if (op.op === "delete") {
+            rows.delete(op.key);
+        } else if (op.value !== undefined) {
+            rows.set(op.key, op.value);
+        }
+    }
+};
+
+/**
  * Keepalive frame sent on the heartbeat. MUST match the request payload the
  * server registers via `setWebSocketAutoResponse` (`@lunora/do`'s ShardDO
  * `WS_KEEPALIVE_PING`): the runtime answers it with `lunora-pong` WITHOUT
@@ -72,6 +104,9 @@ const WS_KEEPALIVE_PING = "lunora-ping";
 
 /** Default heartbeat cadence (ms) — see {@link LunoraClientOptions.heartbeatIntervalMs}. */
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** Default WS connect timeout (ms) — see {@link LunoraClientOptions.connectTimeoutMs}. */
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 
 /**
  * Debounce window (ms) for durable read-cache writes (Pillar 2). A burst of
@@ -155,6 +190,42 @@ type WSState = "idle" | "connecting" | "open" | "closed";
 type ConnectionStatus = "connected" | "connecting" | "idle" | "offline";
 
 /**
+ * Terminal verdict for a mutation that passed through the offline queue,
+ * delivered to {@link LunoraClient.onMutationSettled}.
+ *
+ * Unlike the Promise returned by {@link LunoraClient.mutation} — which only the
+ * original caller can await, and which no longer exists after a reload — this
+ * fires for *every* queued write the server (or the queue) reaches a verdict on,
+ * including writes restored from durable storage in a later session. It is the
+ * channel a UI uses to tell the user "your queued change couldn't be saved"
+ * instead of silently dropping a rolled-back optimistic row.
+ *
+ * `status: "rejected"` carries the failure `code` (e.g. `CONFLICT`,
+ * `OFFLINE_QUEUE_OVERFLOW`, `OFFLINE_IDENTITY_CHANGED`) and the `error`.
+ * `hadAwaiter` is `false` for a write whose original `mutation()` Promise is
+ * gone (a hydrated/post-reload replay or an eviction), so a listener can tell
+ * "the caller already saw this" apart from "nothing else will report this".
+ */
+interface MutationSettledEvent {
+    /** The write's args, so a listener can describe or re-offer the change. */
+    readonly args: Record<string, unknown>;
+    /** Server/queue error code on `rejected` (e.g. `CONFLICT`), when present. */
+    readonly code?: string;
+    /** The rejection error on `status: "rejected"`. */
+    readonly error?: unknown;
+    /** The `&lt;file>:&lt;function>` reference of the mutation. */
+    readonly functionPath: string;
+    /** Whether a live caller was still awaiting this write's `mutation()` Promise. */
+    readonly hadAwaiter: boolean;
+    /** The write's stable id (idempotency key / queue id). */
+    readonly id: string;
+    /** Shard the write targeted, if any. */
+    readonly shardKey?: string;
+    /** Terminal outcome. */
+    readonly status: "committed" | "rejected";
+}
+
+/**
  * Per-call options for {@link LunoraClient.mutation} — the optimistic-update
  * machinery plus `shardKey`. Exported (at the end of this file) so the framework
  * adapters (`@lunora/react`, `/solid`, `/svelte`, `/vue`) can type their
@@ -162,6 +233,13 @@ type ConnectionStatus = "connected" | "connecting" | "idle" | "offline";
  * re-declaring it.
  */
 interface MutationCallOptions<TCurrent = unknown, TValue = unknown, TArgs = unknown> {
+    /**
+     * Override the auto-generated idempotency key (`x-lunora-mutation-id`). Lets a
+     * durable outbox replay a committed-but-unacked write under its *original* key
+     * so the server dedups it instead of applying it twice. Omit for normal calls —
+     * each then gets a fresh key.
+     */
+    mutationId?: string;
     optimistic?: (current: TCurrent | undefined) => TValue;
 
     /**
@@ -175,34 +253,6 @@ interface MutationCallOptions<TCurrent = unknown, TValue = unknown, TArgs = unkn
 }
 
 /**
- * Stable JSON stringify: keys are sorted at every object level so two
- * structurally-equal args records always serialise to the same string. Used to
- * match a mutation's `args` against subscription `args` when applying
- * optimistic updates.
- */
-const compareEntryKeys = ([a]: [string, unknown], [b]: [string, unknown]): number => {
-    if (a < b) {
-        return -1;
-    }
-
-    return a > b ? 1 : 0;
-};
-
-const stableStringify = (value: unknown): string => {
-    if (value === null || typeof value !== "object") {
-        return JSON.stringify(value);
-    }
-
-    if (Array.isArray(value)) {
-        return `[${value.map((entry) => stableStringify(entry)).join(",")}]`;
-    }
-
-    const entries = Object.entries(value as Record<string, unknown>).toSorted(compareEntryKeys);
-
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
-};
-
-/**
  * One WebSocket per shard key. Subscriptions and the writes they observe must
  * land on the same Durable Object, so each distinct `shardKey` gets its own
  * socket connected to `?shard=&lt;key>` (the default shard uses no query param).
@@ -210,11 +260,20 @@ const stableStringify = (value: unknown): string => {
  * are all per-connection so one shard dropping doesn't disturb the others.
  */
 interface ShardConnection {
+    /**
+     * Fail-fast timer armed while the socket is `connecting`; cleared on `open`.
+     * If the handshake doesn't complete within `connectTimeoutMs` (a hung proxy /
+     * cold worker that never upgrades) it force-closes the socket and routes
+     * through the normal disconnect/reconnect path, instead of leaving the live
+     * channel silently stuck on the browser's much longer default WS timeout.
+     */
+    connectTimer: ReturnType<typeof setTimeout> | undefined;
     /** Active keepalive interval while the socket is open; cleared on disconnect/close. */
     heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     /** Stream-start frames buffered while the socket was (re)connecting. Flushed on `open`. */
     pendingStreams?: ClientMessage[];
-    pendingUnsubscribes: string[];
+    /** Unsubscribes that couldn't be sent while the socket was down, each tagged with its wire type so a shape sub is torn down as `shape_unsubscribe`, never the legacy `unsubscribe`. */
+    pendingUnsubscribes: { id: string; type: "shape_unsubscribe" | "unsubscribe" }[];
     reconnect: ReconnectCalculator;
     reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     /** `undefined` for the default shard (connects without a `shard` param). */
@@ -261,84 +320,6 @@ const withQuery = (path: string, params: Record<string, number | string | undefi
 const connectionKey = (shardKey: string | undefined): string => shardKey ?? "";
 
 /**
- * Write an already-computed optimistic value `next` onto a single subscription
- * state and return its rollback closure. The shared write+rollback primitive
- * behind both the legacy per-call `optimistic` transform and `createLocalStore`'s
- * `setQuery`: it mutates `state.lastValue` in place (so live subscribers see the
- * value immediately) and binds `state`/`previous`/`version`/`next` into locals so
- * the rollback's version check and restore run synchronously, with no `await`
- * between read and write that could let a server delta sneak in unobserved.
- *
- * The rollback only restores when (a) no server delta has bumped `serverVersion`
- * past the apply point (the server is now closer to truth) and (b) our `next` is
- * still the live value (a later stacked optimistic write hasn't superseded it).
- */
-const writeOptimisticToState = (state: SubscriptionState, next: unknown): (() => void) => {
-    const previous = state.lastValue;
-    const versionAtApply = state.serverVersion;
-
-    // Intentionally mutate the shared subscription state in place so live
-    // subscribers observe the optimistic value immediately.
-    // eslint-disable-next-line no-param-reassign -- optimistic update mutates the shared subscription state
-    state.lastValue = next;
-
-    for (const callback of state.callbacks) {
-        try {
-            callback(next);
-        } catch {
-            /* user callback threw — ignore */
-        }
-    }
-
-    return () => {
-        // If a server-pushed delta has bumped serverVersion since we applied
-        // the optimistic update, the server has given us newer-than-`previous`
-        // data — don't roll back, the current value is closer to truth.
-        if (state.serverVersion > versionAtApply) {
-            return;
-        }
-
-        // If another optimistic write has since stacked on this same
-        // subscription (so `lastValue` is no longer the value WE set), restoring
-        // our captured `previous` would clobber that newer still-pending value.
-        // Only roll back when our value is still the live one.
-        if (state.lastValue !== next) {
-            return;
-        }
-
-        // eslint-disable-next-line no-param-reassign -- rollback restores the shared subscription state
-        state.lastValue = previous;
-
-        for (const callback of state.callbacks) {
-            try {
-                callback(previous);
-            } catch {
-                /* user callback threw — ignore */
-            }
-        }
-    };
-};
-
-/**
- * Apply one optimistic transform to a single subscription state and return its
- * rollback closure (or `undefined` if the optimistic callback threw, in which
- * case the state is left untouched). Computes the next value, then delegates the
- * value-write and rollback to {@link writeOptimisticToState}.
- */
-
-const applyOptimisticToState = (state: SubscriptionState, optimistic: (current: unknown) => unknown): (() => void) | undefined => {
-    let next: unknown;
-
-    try {
-        next = optimistic(state.lastValue);
-    } catch {
-        return undefined;
-    }
-
-    return writeOptimisticToState(state, next);
-};
-
-/**
  * Build a coded `Error` from a stream-scoped server `error` frame. Pulls the
  * `code`/`message` off either the top-level fields or the nested `error`
  * envelope (the server uses both shapes), falling back to "stream error".
@@ -366,6 +347,17 @@ const buildSubscriptionError = (message: ServerErrorMessage): SubscriptionError 
     const messageText = (typeof message.message === "string" ? message.message : undefined) ?? nestedMessage ?? "subscription error";
 
     return { message: messageText, ...(code === undefined ? {} : { code }) };
+};
+
+/** Fan an error out to every registered `onError` callback, swallowing throws so one bad listener can't starve the rest. */
+const fanSubscriptionError = (callbacks: Iterable<SubscriptionErrorCallback>, error: SubscriptionError): void => {
+    for (const errorCallback of callbacks) {
+        try {
+            errorCallback(error);
+        } catch {
+            /* user callback threw — ignore */
+        }
+    }
 };
 
 /**
@@ -409,6 +401,54 @@ const sendOn = (conn: ShardConnection, message: ClientMessage): boolean => {
     }
 };
 
+/** Callback a shape subscription invokes with its materialized rowset on every applied poke. */
+type ShapeCallback = (rows: Record<string, unknown>[]) => void;
+
+/**
+ * The high-water marks a shape poke has now synced to the client: `checkpoint`
+ * is the op-log cursor and `mutationId` the highest custom-mutator id the server
+ * echoed for this client. A `@lunora/db` collection feeds these into its
+ * checkpoint registry to drop optimistic overlays once the server's authoritative
+ * rows have landed.
+ */
+interface SyncWatermark {
+    checkpoint?: number;
+    mutationId?: number;
+}
+
+/**
+ * One live shape subscription's client state — the partial-replication parallel
+ * to {@link SubscriptionState}. The view is a keyed map of the rows currently in
+ * the shape (built up from seed + live poke diffs); `serverCursor`/`serverEpoch`
+ * carry the last applied checkpoint so a reconnect resumes via `sinceCheckpoint`
+ * instead of re-seeding.
+ */
+interface ShapeSubscriptionState {
+    args: Record<string, unknown> | undefined;
+    callbacks: Set<ShapeCallback>;
+    errorCallbacks: Set<SubscriptionErrorCallback>;
+    id: string;
+    /** Highest custom-mutator watermark the server has echoed for this client on this shape. */
+    lastMutationId?: number;
+    name: string;
+    /** Invoked after each applied poke with the watermark this shape has now synced. */
+    onCheckpoint?: (watermark: SyncWatermark) => void;
+    /** The shape's current rowset, keyed by `_id`. */
+    rows: Map<string, Record<string, unknown>>;
+    serverCursor?: number;
+    serverEpoch?: string;
+    shardKey: string | undefined;
+}
+
+/** A poke being assembled between `pokeStart` and `pokeEnd` — parts buffered per shape, applied atomically at end. */
+interface PokeBuffer {
+    /** The checkpoint the client's view must be at for this poke's diff to splice on cleanly; a mismatch forces a re-seed. */
+    baseCheckpoint: number | undefined;
+    epoch: string | undefined;
+    lastMutationId: Map<string, number>;
+    parts: Map<string, RowOp[]>;
+}
+
 /**
  * Lunora browser/edge client. Talks RPC over HTTP and real-time deltas over
  * a single multiplexed WebSocket.
@@ -417,6 +457,9 @@ const sendOn = (conn: ShardConnection, message: ClientMessage): boolean => {
  * see the package README for the wire protocol.
  */
 class LunoraClient {
+    /** Hard cap on concurrently-buffered pokes — a backstop that reclaims buffers abandoned by a mid-poke disconnect (no `pokeEnd`). Far above any real concurrent-in-flight count. */
+    private static readonly MAX_POKE_BUFFERS = 256;
+
     public readonly url: string;
 
     public readonly wsUrl: string;
@@ -434,10 +477,35 @@ class LunoraClient {
 
     private readonly reconnectOptions: ReconnectOptions | undefined;
 
+    /** WS connect timeout (ms); `0` disables it. See {@link LunoraClientOptions.connectTimeoutMs}. */
+    private readonly connectTimeoutMs: number;
     /** Keepalive cadence (ms); `0` disables the heartbeat. See {@link LunoraClientOptions.heartbeatIntervalMs}. */
     private readonly heartbeatIntervalMs: number;
 
     private readonly offlineQueue: OfflineQueue;
+
+    /**
+     * Durable outbox seam (the `@lunora/db` `createExecutorOutboxSink`). When
+     * set, offline writes are delegated here and the built-in {@link OfflineQueue}
+     * is bypassed, so a db app has exactly one durable write path.
+     */
+    private readonly outbox: OutboxSink | undefined;
+
+    /** Stable per-client id stamped onto every `OutboxMutation` (custom-mutator watermark). */
+    private readonly clientId: string;
+
+    /**
+     * Highest custom-mutator watermark the server has echoed for this client,
+     * keyed by shard bucket (`shardKey ?? ""`) since the DO tracks one
+     * `__client_watermark` per shard. `callMutator` bumps it from every
+     * ack; the `@lunora/db` mutator runtime seeds its `clientSeq` generator from
+     * it so a reload (which resets the in-memory counter) never reissues a stale
+     * sequence the server would silently swallow as a replay.
+     */
+    private readonly clientWatermarks = new Map<string, number>();
+
+    /** Monotonic per-client mutation counter backing the server `__client_watermark`. */
+    private outboxMutationCounter = 0;
 
     private readonly onPersistenceError: ((context: PersistenceErrorContext) => void) | undefined;
 
@@ -510,13 +578,16 @@ class LunoraClient {
     private closed = false;
 
     /** Subscribers to auth-token changes (see `onAuthTokenChange`). */
-    private readonly authTokenListeners = new Set<(token: string | null) => void>();
+    private readonly authTokenListeners = new Listeners<string | null>();
 
     /** Subscribers to aggregate connection-status changes (see `onConnectionStatus`). */
-    private readonly statusListeners = new Set<(status: ConnectionStatus) => void>();
+    private readonly statusListeners = new Listeners<ConnectionStatus>();
 
     /** Subscribers notified when the server drops a socket for an expired token (see `onTokenExpired`). */
-    private readonly tokenExpiredListeners = new Set<() => void>();
+    private readonly tokenExpiredListeners = new Listeners();
+
+    /** Subscribers to offline-queued mutation verdicts (see `onMutationSettled`). */
+    private readonly mutationSettledListeners = new Listeners<MutationSettledEvent>();
 
     /**
      * Whisper-topic handlers, keyed by `connectionKey(shardKey)` → topic → set
@@ -540,6 +611,14 @@ class LunoraClient {
      */
     private readonly streams = new Map<string, { handle: StreamHandle; shardKey: string | undefined }>();
 
+    /** Live shape subscriptions (partial replication), keyed by their wire id. */
+    private readonly shapeSubscriptions = new Map<string, ShapeSubscriptionState>();
+
+    /** In-flight pokes being assembled between `pokeStart` and `pokeEnd`, keyed by `pokeId`. */
+    private readonly pokeBuffers = new Map<string, PokeBuffer>();
+
+    private nextShapeId = 0;
+
     public constructor(options: LunoraClientOptions) {
         this.url = options.url;
         this.wsUrl = options.wsUrl ?? joinUrl(deriveWsUrl(options.url), WS_PATH);
@@ -552,11 +631,19 @@ class LunoraClient {
         this.bookmark = options.bookmarkStorage ?? createInMemoryBookmarkStorage();
         this.reconnectOptions = options.reconnect;
         this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+        this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.defaultConnectionContext = options.connectionContext;
         this.persistence = options.persistence;
         this.queryCache = options.queryCache === false ? undefined : options.queryCache;
         this.onPersistenceError = options.offlineQueue?.onPersistenceError;
-        this.offlineQueue = new OfflineQueue(options.offlineQueue, options.persistence);
+        this.offlineQueue = new OfflineQueue(options.offlineQueue, options.persistence, (entry, error) => {
+            this.emitItemSettled(entry, "rejected", error);
+        });
+        this.outbox = options.outbox;
+        // A db app persists a stable id alongside the outbox and passes it in; the
+        // standalone client gets an ephemeral per-session id, fine because it only
+        // matters when a durable outbox (which supplies its own) is wired.
+        this.clientId = options.clientId ?? `client-${nextId()}`;
 
         if (this.persistence) {
             // Deferred to a microtask so the constructor itself stays
@@ -602,17 +689,101 @@ class LunoraClient {
         // path so a token swap doesn't leave another user's writes lingering.)
         this.rejectQueuedForIdentityChange();
 
-        for (const listener of this.authTokenListeners) {
-            try {
-                listener(token);
-            } catch {
-                /* listener threw — ignore */
-            }
-        }
+        this.authTokenListeners.emit(token);
     }
 
     public getAuthToken(): string | null {
         return this.authToken;
+    }
+
+    /**
+     * The current identity fingerprint (the same stamp queued offline writes
+     * carry). Exposed so a durable {@link OutboxSink}'s replay handler — which
+     * owns its own at-least-once replay outside the built-in `OfflineQueue` —
+     * can drop a persisted write whose captured `identity` no longer matches the
+     * signed-in user, the guard the queue path applies in `flushOfflineQueue`.
+     */
+    public currentIdentity(): string | null {
+        return this.identityFingerprint();
+    }
+
+    /** This client's stable identifier — the watermark key the server's custom-mutator protocol advances per `clientSeq`. */
+    public clientIdentifier(): string {
+        return this.clientId;
+    }
+
+    /**
+     * The highest custom-mutator watermark the server has echoed for this client
+     * on the given shard (0 if none yet). The `@lunora/db` mutator runtime seeds
+     * its `clientSeq` generator from this so a reload never reissues a sequence
+     * the server has already applied (which it would swallow as a replay, silently
+     * dropping the write).
+     */
+    public confirmedMutationWatermark(shardKey?: string): number {
+        return this.clientWatermarks.get(shardKey ?? "") ?? 0;
+    }
+
+    /**
+     * Push a custom mutator to its authoritative server impl over the watermark
+     * protocol (Phase 4): the request carries `x-lunora-client-id` + a monotonic
+     * `x-lunora-client-seq`, so the DO runs it exactly once and advances this
+     * client's `__client_watermark`.
+     *
+     * Returns the server `result` plus `applied`: `true` when the DO ran this push
+     * as the next-in-order mutation, `false` when it was a replay ack (`clientSeq`
+     * was at or below the stored watermark — e.g. a stale sequence after a reload).
+     * A `false` verdict tells the caller to reissue above the now-known watermark
+     * (echoed into {@link confirmedMutationWatermark}) rather than treat the benign
+     * ack as a confirmed write. Every ack — applied or not — bumps the watermark.
+     *
+     * This is the online transport for `@lunora/db`'s client-mutator runtime; the
+     * optimistic overlay + durable-outbox concerns live in that runtime, not here.
+     */
+    public async callMutator(
+        functionPath: string,
+        args: Record<string, unknown>,
+        options?: { clientSeq?: number; shardKey?: string },
+    ): Promise<{ applied: boolean; result: unknown }> {
+        // An omitted `clientSeq` must stay `undefined` — NOT default to 0. A seq of
+        // 0 is `<=` the initial watermark, so the DO classifies the push as an
+        // already-applied replay and acks it WITHOUT running the handler — a silent
+        // dropped write that still reports `applied: true`. Passing `undefined`
+        // sends no `x-lunora-client-seq` header, so the server rides the idempotency
+        // path and runs the mutation exactly once. The `@lunora/db` runtime always
+        // supplies a monotonic seq (≥1); this guards direct callers of the raw API.
+        const clientSeq = options?.clientSeq;
+
+        // A supplied seq must be a positive integer: 0 / negatives are `<=` the
+        // initial watermark and would be acked as replays (silent dropped write),
+        // and a fractional seq can never equal the integer watermark. Reject
+        // rather than send a poisoned header. `undefined` is the valid "no seq"
+        // signal (rides the idempotency path) and is left untouched.
+        if (clientSeq !== undefined && (!Number.isInteger(clientSeq) || clientSeq <= 0)) {
+            throw new Error(`callMutator: clientSeq must be a positive integer, got ${String(clientSeq)}`);
+        }
+
+        const bucket = options?.shardKey ?? "";
+        let ackWatermark: number | undefined;
+
+        const result = await this.rpc(functionPath, args, options?.shardKey, {
+            captureBookmark: true,
+            clientId: this.clientId,
+            clientSeq,
+            onMutationAck: (lastMutationId) => {
+                ackWatermark = lastMutationId;
+            },
+        });
+
+        if (ackWatermark !== undefined && ackWatermark > (this.clientWatermarks.get(bucket) ?? 0)) {
+            this.clientWatermarks.set(bucket, ackWatermark);
+        }
+
+        // The DO echoes `lastMutationId === clientSeq` only when it ran this push
+        // as the next-in-order mutation; a replay ack echoes the (higher) stored
+        // watermark. An absent echo (non-watermarked call) is treated as applied.
+        const applied = ackWatermark === undefined || ackWatermark === clientSeq;
+
+        return { applied, result };
     }
 
     /**
@@ -621,11 +792,7 @@ class LunoraClient {
      * the current value.
      */
     public onAuthTokenChange(listener: (token: string | null) => void): Unsubscribe {
-        this.authTokenListeners.add(listener);
-
-        return () => {
-            this.authTokenListeners.delete(listener);
-        };
+        return this.authTokenListeners.add(listener);
     }
 
     /**
@@ -887,11 +1054,7 @@ class LunoraClient {
      * with a freshly minted one. Returns an unsubscribe function.
      */
     public onTokenExpired(listener: () => void): Unsubscribe {
-        this.tokenExpiredListeners.add(listener);
-
-        return () => {
-            this.tokenExpiredListeners.delete(listener);
-        };
+        return this.tokenExpiredListeners.add(listener);
     }
 
     // --- Connection status --------------------------------------------------
@@ -910,12 +1073,26 @@ class LunoraClient {
      * unsubscribe function.
      */
     public onConnectionStatus(listener: (status: ConnectionStatus) => void): Unsubscribe {
-        this.statusListeners.add(listener);
+        const unsubscribe = this.statusListeners.add(listener);
+
         listener(this.computeStatus());
 
-        return () => {
-            this.statusListeners.delete(listener);
-        };
+        return unsubscribe;
+    }
+
+    /**
+     * Subscribe to terminal verdicts for offline-queued mutations. The listener
+     * fires once per queued write that commits or is rejected — including a write
+     * restored from durable storage after a reload, whose original `mutation()`
+     * Promise no longer exists (`hadAwaiter: false`), and a write the queue
+     * evicts on overflow or discards on an identity change. This is the durable
+     * channel for surfacing a rolled-back optimistic write to the UI; an online
+     * mutation that never queued still surfaces through the Promise `mutation()`
+     * returns. The listener is NOT invoked on registration. Returns an
+     * unsubscribe function. See {@link MutationSettledEvent}.
+     */
+    public onMutationSettled(listener: (event: MutationSettledEvent) => void): Unsubscribe {
+        return this.mutationSettledListeners.add(listener);
     }
 
     // --- RPC ---------------------------------------------------------------
@@ -952,17 +1129,26 @@ class LunoraClient {
         // One stable idempotency key per logical mutation, shared by the direct
         // send and any offline-queue replay of this write (the entry reuses it as
         // its `id`). Lets the server dedup a replayed-but-already-committed write.
-        const mutationId = nextId();
+        // A durable outbox replay passes the original key back via `mutationId` so
+        // its retry stays server-idempotent instead of minting a fresh key.
+        const mutationId = options.mutationId ?? nextId();
 
-        // Apply optimistic updates to any subscriber listening on this fn. The
-        // legacy per-call `optimistic` transform patches the matching (fn, args,
-        // shard) subscriptions; the Convex-parity `optimisticUpdate` callback can
-        // patch many subscribed queries at once via a localStore. Both funnel into
-        // the same LIFO rollback list (unwound on settle/error).
-        const optimisticRollbacks = this.applyOptimisticUpdates(function_.__lunoraRef, argsRecord, options.shardKey, options.optimistic);
+        // Apply optimistic updates to any subscriber listening on this fn. Both
+        // APIs ride the same rebaseable, cursor-gated layer engine: the per-call
+        // `optimistic` transform patches the matching (fn, args, shard)
+        // subscription, and the Convex-parity `optimisticUpdate` callback patches
+        // many queries at once via a localStore (each `setQuery` a constant layer).
+        // Their `confirm`/`rollback` closures collect into shared lists — all
+        // confirmed on success, all unwound (LIFO) on failure.
+        const { confirms: optimisticConfirms, rollbacks: optimisticRollbacks } = this.applyOptimisticUpdates(
+            function_.__lunoraRef,
+            argsRecord,
+            options.shardKey,
+            options.optimistic,
+        );
 
         if (options.optimisticUpdate) {
-            this.applyOptimisticUpdate(options.optimisticUpdate, args, options.shardKey, optimisticRollbacks);
+            this.applyOptimisticUpdate(options.optimisticUpdate, args, options.shardKey, optimisticRollbacks, optimisticConfirms);
         }
 
         // Queue while offline (only mutations — queries fail fast). We also
@@ -980,62 +1166,31 @@ class LunoraClient {
         const midReconnect = wsState === "connecting" && connectedGate;
 
         if ((wsState !== "open" && !hasSocket && shouldQueueOffline) || midReconnect) {
-            // Bind the issuing identity at enqueue time so the write can only
-            // replay under the same identity (see flushOfflineQueue).
-            const issuingIdentity = this.identityFingerprint();
-
-            return new Promise<ReturnOf<F>>((resolve, reject) => {
-                const entry: QueuedMutation<ReturnOf<F>> = {
-                    args: argsRecord,
-                    functionPath: function_.__lunoraRef,
-                    // Reuse the call's idempotency key as the queue id so the
-                    // replay carries the same `x-lunora-mutation-id` the server
-                    // dedups on.
-                    id: mutationId,
-                    // Persist the stamp alongside the record so a hydrated write
-                    // can only replay under the identity that queued it.
-                    identity: issuingIdentity,
-                    reject: (error) => {
-                        // Drop this write's identity stamp on any rejection
-                        // (overflow eviction, identity change, close) so the
-                        // `queuedIdentities` map can't leak entries for writes
-                        // the queue has already discarded — `mutationId` is the
-                        // entry's stable id, reused as its queue id.
-                        this.queuedIdentities.delete(mutationId);
-
-                        // LIFO: roll back most-recent optimistic write first so a
-                        // stacked update on the same subscription restores the
-                        // immediately-prior value rather than clobbering a newer
-                        // still-pending optimistic value with a stale snapshot.
-                        for (let index = optimisticRollbacks.length - 1; index >= 0; index -= 1) {
-                            optimisticRollbacks[index]?.();
-                        }
-
-                        reject(error instanceof Error ? error : new Error(String(error)));
-                    },
-                    resolve,
-                    shardKey: options.shardKey,
-                };
-
-                this.offlineQueue.enqueue<ReturnOf<F>>(entry);
-
-                // `enqueue` assigns `entry.id` when absent; stamp the captured
-                // identity against it for the flush-time check.
-                if (entry.id !== undefined) {
-                    this.queuedIdentities.set(entry.id, issuingIdentity);
-                }
-            });
+            return this.enqueueOfflineMutation(function_, argsRecord, options.shardKey, mutationId, optimisticRollbacks, optimisticConfirms);
         }
 
         try {
-            return (await this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, { captureBookmark: true, mutationId })) as ReturnOf<F>;
-        } catch (error) {
-            // LIFO: see the offline-queue reject path above. Roll back the
-            // most-recent optimistic write first so stacked updates on the same
-            // subscription don't restore a stale captured snapshot.
-            for (let index = optimisticRollbacks.length - 1; index >= 0; index -= 1) {
-                optimisticRollbacks[index]?.();
+            let commitCursor: number | undefined;
+            const result = (await this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
+                captureBookmark: true,
+                mutationId,
+                onCommitCursor: (cursor) => {
+                    commitCursor = cursor;
+                },
+            })) as ReturnOf<F>;
+
+            // Confirm each per-call optimistic layer against the write's committed
+            // CDC cursor: the layer drops gaplessly when (or once) a frame at that
+            // cursor lands — never on this RPC-resolve timing, which races the WS
+            // broadcast.
+            for (const confirm of optimisticConfirms) {
+                confirm(commitCursor);
             }
+
+            return result;
+        } catch (error) {
+            // LIFO rollback: see the offline-queue reject path above.
+            rollbackOptimistic(optimisticRollbacks);
 
             throw error;
         }
@@ -1176,8 +1331,12 @@ class LunoraClient {
      * List a workflow's instances via the admin Workflows proxy
      * (`/_lunora/admin/workflows/instances`) — the Cloudflare control-plane data
      * the `Workflow` binding can't expose. Requires the worker to be built with a
-     * `workflowsClient` (Cloudflare account id + API token); otherwise the proxy
-     * responds 501 and this rejects. `name` is the deployed workflow name.
+     * `workflowsClient` (Cloudflare account id + API token). When one isn't
+     * configured this does NOT reject: the proxy returns a `200 { configured:
+     * false }` sentinel, so the result resolves with `configured === false` and an
+     * empty `instances` list — callers should branch on that flag rather than
+     * try/catch. (The instance-detail / status endpoints still reject with 501.)
+     * `name` is the deployed workflow name.
      */
     public async listWorkflowInstances(options: {
         name: string;
@@ -1205,7 +1364,13 @@ class LunoraClient {
 
         const body = (await this.adminFetch(`${WORKFLOWS_INSTANCES_PATH}?${query.toString()}`, "GET")) as Partial<WorkflowInstancePage>;
 
-        return { instances: body.instances ?? [], page: body.page ?? 1, perPage: body.perPage ?? options.perPage ?? 0, totalCount: body.totalCount };
+        return {
+            configured: body.configured,
+            instances: body.instances ?? [],
+            page: body.page ?? 1,
+            perPage: body.perPage ?? options.perPage ?? 0,
+            totalCount: body.totalCount,
+        };
     }
 
     /** Read one workflow instance with its step timeline (`/_lunora/admin/workflows/instance`). */
@@ -1839,7 +2004,7 @@ class LunoraClient {
         function_: F,
         args: ArgsOf<F>,
         callback: (data: ReturnOf<F>) => void,
-        options: { onError?: SubscriptionErrorCallback; shardKey?: string } = {},
+        options: { onCheckpoint?: (watermark: SyncWatermark) => void; onError?: SubscriptionErrorCallback; shardKey?: string } = {},
     ): Unsubscribe {
         if (this.closed) {
             throw new Error("LunoraClient is closed");
@@ -1863,12 +2028,14 @@ class LunoraClient {
                 args: argsRecord,
                 argsKey,
                 callbacks: new Set<SubscriptionCallback>(),
+                checkpointCallbacks: new Set(),
                 errorCallbacks: new Set<SubscriptionErrorCallback>(),
                 fn: function_,
                 id,
                 lastValue: cached?.value,
+                optimisticLayers: [],
+                serverBase: cached?.value,
                 serverCursor: cached?.serverCursor,
-                serverVersion: 0,
                 shardKey: options.shardKey,
                 ...(cached?.serverEpoch === undefined ? {} : { serverEpoch: cached.serverEpoch }),
             };
@@ -1879,6 +2046,14 @@ class LunoraClient {
 
         if (errorCallback) {
             state.errorCallbacks.add(errorCallback);
+        }
+
+        // Register this subscriber's checkpoint callback on the SHARED state, so a
+        // `@lunora/db` collection still receives `settled` fan-out even when it
+        // joins a query a plain `useQuery` opened first (the state already existed
+        // above). One slot would drop every subscriber but the state's creator.
+        if (options.onCheckpoint) {
+            state.checkpointCallbacks.add(options.onCheckpoint);
         }
 
         // Replay last value to new subscriber synchronously if available.
@@ -1902,15 +2077,68 @@ class LunoraClient {
                 subscriptionState.errorCallbacks.delete(errorCallback);
             }
 
+            if (options.onCheckpoint) {
+                subscriptionState.checkpointCallbacks.delete(options.onCheckpoint);
+            }
+
             if (subscriptionState.callbacks.size === 0) {
                 const conn = this.getConnection(subscriptionState.shardKey);
                 const ok = conn ? sendOn(conn, { id: subscriptionState.id, type: "unsubscribe" }) : false;
 
                 if (!ok && conn) {
-                    conn.pendingUnsubscribes.push(subscriptionState.id);
+                    conn.pendingUnsubscribes.push({ id: subscriptionState.id, type: "unsubscribe" });
                 }
 
                 this.subscriptions.remove(subscriptionState);
+            }
+        };
+    }
+
+    /**
+     * Subscribe to a declarative **shape** — server-side partial replication
+     * scoped by `shardBy` + the shape's predicate + RLS. The parallel to
+     * {@link subscribe} for the poke protocol: the client sends the shape *name* +
+     * validated `args` (never a `where` the client could forge), the server seeds
+     * the current membership as an insert-poke and streams live membership diffs.
+     * Each applied poke materializes the shape's rowset and invokes `callback`.
+     *
+     * Unlike {@link subscribe}, shape subscriptions are NOT deduped by
+     * (name, args): the server resolves them under the socket's verified identity,
+     * so every call gets its own id + view. The returned function unsubscribes.
+     */
+    public subscribeShape(
+        shape: { args?: Record<string, unknown>; name: string },
+        callback: ShapeCallback,
+        options: { onCheckpoint?: (watermark: SyncWatermark) => void; onError?: SubscriptionErrorCallback; shardKey?: string } = {},
+    ): Unsubscribe {
+        if (this.closed) {
+            throw new Error("LunoraClient is closed");
+        }
+
+        this.nextShapeId += 1;
+        const id = `shape_${this.nextShapeId.toString()}`;
+        const state: ShapeSubscriptionState = {
+            args: shape.args,
+            callbacks: new Set([callback]),
+            errorCallbacks: options.onError ? new Set([options.onError]) : new Set(),
+            id,
+            name: shape.name,
+            onCheckpoint: options.onCheckpoint,
+            rows: new Map(),
+            shardKey: options.shardKey,
+        };
+
+        this.shapeSubscriptions.set(id, state);
+        this.ensureSocket(options.shardKey);
+        this.sendShapeSubscribeIfOpen(state);
+
+        return () => {
+            this.shapeSubscriptions.delete(id);
+            const conn = this.getConnection(state.shardKey);
+            const ok = conn ? sendOn(conn, { id, type: "shape_unsubscribe" }) : false;
+
+            if (!ok && conn) {
+                conn.pendingUnsubscribes.push({ id, type: "shape_unsubscribe" });
             }
         };
     }
@@ -2033,6 +2261,11 @@ class LunoraClient {
                 conn.reconnectTimer = undefined;
             }
 
+            if (conn.connectTimer !== undefined) {
+                clearTimeout(conn.connectTimer);
+                conn.connectTimer = undefined;
+            }
+
             this.stopHeartbeat(conn);
 
             if (conn.socket) {
@@ -2068,10 +2301,118 @@ class LunoraClient {
         this.authTokenListeners.clear();
         this.statusListeners.clear();
         this.tokenExpiredListeners.clear();
+        this.mutationSettledListeners.clear();
         this.whisperHandlers.clear();
+
+        // Shape subscriptions retain user row/error callbacks and replicated
+        // rows; poke buffers hold partially-assembled membership. Neither is
+        // touched by the registries above, so drop them too — otherwise the UI
+        // closures they close over outlive the terminal client.
+        this.shapeSubscriptions.clear();
+        this.pokeBuffers.clear();
     }
 
     // --- Internals ----------------------------------------------------------
+
+    /**
+     * Persist a mutation that can't go out on the wire right now (offline, or
+     * mid-reconnect after a prior connect). The optimistic update has already
+     * been applied by `mutation`; this only chooses the durable write path and
+     * rolls the optimistic write back if persistence is rejected.
+     *
+     * Two paths: when an `outbox` sink is wired (the `@lunora/db` executor) it
+     * owns persistence + at-least-once replay, so we delegate and return
+     * optimistically (confirmation rides the synced view). Otherwise the
+     * built-in `OfflineQueue` resolves/rejects the returned promise on replay.
+     */
+    private async enqueueOfflineMutation<F extends FunctionReference>(
+        function_: F,
+        argsRecord: Record<string, unknown>,
+        shardKey: string | undefined,
+        mutationId: string,
+        optimisticRollbacks: (() => void)[],
+        optimisticConfirms: ((commitCursor: number | undefined) => void)[],
+    ): Promise<ReturnOf<F>> {
+        // Bind the issuing identity at enqueue time so the write can only replay
+        // under the same identity (see flushOfflineQueue).
+        const issuingIdentity = this.identityFingerprint();
+
+        if (this.outbox) {
+            this.outboxMutationCounter += 1;
+            const outboxMutationId = this.outboxMutationCounter;
+
+            try {
+                await this.outbox.enqueue({
+                    args: argsRecord,
+                    clientId: this.clientId,
+                    functionPath: function_.__lunoraRef,
+                    idempotencyKey: `${this.clientId}:${String(outboxMutationId)}`,
+                    identity: issuingIdentity,
+                    mutationId: outboxMutationId,
+                    shardKey,
+                });
+            } catch (error) {
+                rollbackOptimistic(optimisticRollbacks);
+
+                throw error instanceof Error ? error : new Error(String(error));
+            }
+
+            // The unified outbox (a `@lunora/db` app) manages its own optimistic
+            // overlays via the checkpoint watermark; a raw per-call optimistic layer
+            // can't be cursor-confirmed through this path, so drop it now (confirm
+            // with no cursor) rather than leak it onto every later frame.
+            for (const confirm of optimisticConfirms) {
+                confirm(undefined);
+            }
+
+            return undefined as ReturnOf<F>;
+        }
+
+        return new Promise<ReturnOf<F>>((resolve, reject) => {
+            const entry: QueuedMutation<ReturnOf<F>> = {
+                args: argsRecord,
+                functionPath: function_.__lunoraRef,
+                // A live caller is awaiting this Promise, so a terminal verdict
+                // reaches them directly; the observer event carries
+                // `hadAwaiter: true`. Hydrated replays leave this unset.
+                liveAwaiter: true,
+                // Reuse the call's idempotency key as the queue id so the replay
+                // carries the same `x-lunora-mutation-id` the server dedups on.
+                id: mutationId,
+                // Persist the stamp alongside the record so a hydrated write can
+                // only replay under the identity that queued it.
+                identity: issuingIdentity,
+                // Confirm the per-call optimistic layer(s) against the commit cursor
+                // the flush replay echoes (see flushOfflineQueue).
+                onCommit: (commitCursor) => {
+                    for (const confirm of optimisticConfirms) {
+                        confirm(commitCursor);
+                    }
+                },
+                reject: (error) => {
+                    // Drop this write's identity stamp on any rejection (overflow
+                    // eviction, identity change, close) so the `queuedIdentities`
+                    // map can't leak entries for writes the queue has already
+                    // discarded — `mutationId` is the entry's stable id.
+                    this.queuedIdentities.delete(mutationId);
+
+                    rollbackOptimistic(optimisticRollbacks);
+
+                    reject(error instanceof Error ? error : new Error(String(error)));
+                },
+                resolve,
+                shardKey,
+            };
+
+            this.offlineQueue.enqueue<ReturnOf<F>>(entry);
+
+            // `enqueue` assigns `entry.id` when absent; stamp the captured
+            // identity against it for the flush-time check.
+            if (entry.id !== undefined) {
+                this.queuedIdentities.set(entry.id, issuingIdentity);
+            }
+        });
+    }
 
     /**
      * Restore offline mutations persisted in a prior session and open a socket
@@ -2141,7 +2482,13 @@ class LunoraClient {
      * (nothing to render offline).
      */
     private persistQueryValue(state: SubscriptionState): void {
-        if (!this.queryCache || state.lastValue === undefined) {
+        // Persist the authoritative server value (`serverBase`), never an optimistic
+        // overlay, so a reload restores confirmed data (pending writes re-hydrate
+        // from the durable outbox separately). `serverBase` tracks `lastValue` when
+        // no optimistic layer is active.
+        const authoritative = state.serverBase;
+
+        if (!this.queryCache || authoritative === undefined) {
             return;
         }
 
@@ -2151,7 +2498,7 @@ class LunoraClient {
             identity: this.identityFingerprint(),
             serverCursor: state.serverCursor,
             ts: Date.now(),
-            value: state.lastValue,
+            value: authoritative,
             ...(state.serverEpoch === undefined ? {} : { serverEpoch: state.serverEpoch }),
         });
 
@@ -2212,67 +2559,92 @@ class LunoraClient {
 
         this.lastStatus = next;
 
-        for (const listener of this.statusListeners) {
-            try {
-                listener(next);
-            } catch {
-                /* listener threw — ignore */
-            }
-        }
+        this.statusListeners.emit(next);
     }
 
     /**
-     * Apply an optimistic update to every subscription that matches the
-     * mutation's function ref, shard key, and args, returning the rollback
-     * callbacks to invoke if the mutation later fails. Scoping to the same
-     * (fn, shardKey, args) keeps one user's mutation from clobbering another
-     * subscriber's value on the same function (e.g. two users on different rooms).
+     * Build a {@link MutationSettledEvent} from a queued entry and emit it on the
+     * {@link onMutationSettled} channel. `item.id` is always assigned by the time
+     * a write settles (`enqueue`/`hydrate` guarantee it), so the `?? ""` fallback
+     * is unreachable — present only to satisfy the optional queue-id type.
+     */
+    private emitItemSettled(item: QueuedMutation, status: "committed" | "rejected", error?: unknown): void {
+        this.mutationSettledListeners.emit({
+            args: item.args,
+            code: error === undefined ? undefined : (error as { code?: string }).code,
+            error,
+            functionPath: item.functionPath,
+            hadAwaiter: item.liveAwaiter ?? false,
+            id: item.id ?? "",
+            shardKey: item.shardKey,
+            status,
+        });
+    }
+
+    /**
+     * Apply an optimistic update to the subscription that matches the mutation's
+     * `(functionRef, args, shardKey)` triple, returning the rollback callbacks to
+     * invoke if the mutation later fails.
+     *
+     * The registry is already indexed by exactly this triple via
+     * `SubscriptionRegistry.key`, so at most one subscription can match. A direct
+     * O(1) keyed lookup replaces the former O(N) linear scan over all subscriptions.
+     *
+     * `shardKey` normalization: both `undefined` and `""` map to the empty string
+     * inside `SubscriptionRegistry.key` (via `?? ""`), so a mutation fired without
+     * a shardKey correctly matches a subscription registered without one regardless
+     * of whether the caller passed `undefined` or omitted the field.
      */
     private applyOptimisticUpdates(
         functionRef: string,
         argsRecord: Record<string, unknown>,
         mutationShardKey: string | undefined,
         optimistic: ((current: unknown) => unknown) | undefined,
-    ): (() => void)[] {
-        const optimisticRollbacks: (() => void)[] = [];
+    ): { confirms: ((commitCursor: number | undefined) => void)[]; rollbacks: (() => void)[] } {
+        const confirms: ((commitCursor: number | undefined) => void)[] = [];
+        const rollbacks: (() => void)[] = [];
 
         if (!optimistic) {
-            return optimisticRollbacks;
+            return { confirms, rollbacks };
         }
 
-        const mutationArgsKey = stableStringify(argsRecord);
+        // Build the same composite key the registry used when the subscription was
+        // registered so we can retrieve the matching state in O(1) instead of
+        // scanning all subscriptions.
+        const matchKey = SubscriptionRegistry.key(functionRef, argsRecord, mutationShardKey);
+        const state = this.subscriptions.get(matchKey);
 
-        for (const state of this.subscriptions.all()) {
-            if (state.fn.__lunoraRef !== functionRef || state.shardKey !== mutationShardKey || state.argsKey !== mutationArgsKey) {
-                continue;
-            }
+        if (state) {
+            const handle: OptimisticLayerHandle | undefined = applyOptimisticLayer(state, optimistic);
 
-            const rollback = applyOptimisticToState(state, optimistic);
-
-            if (rollback) {
-                optimisticRollbacks.push(rollback);
+            if (handle) {
+                confirms.push(handle.confirm);
+                rollbacks.push(handle.rollback);
             }
         }
 
-        return optimisticRollbacks;
+        return { confirms, rollbacks };
     }
 
     /**
      * Run a Convex-parity `optimisticUpdate` callback against a localStore bound
-     * to the live subscription registry, appending each `setQuery` write's
-     * rollback to `optimisticRollbacks` (the same LIFO list the legacy path uses,
-     * unwound on settle/error). A throwing callback unwinds its own partial
-     * writes — LIFO over just the rollbacks it produced — and is swallowed, so a
-     * buggy optimistic update can never fail the mutation or leave a partial
-     * patch live, mirroring the legacy transform's throw handling.
+     * to the live subscription registry. Each `setQuery` registers a constant
+     * optimistic LAYER on its target subscription (via the same engine the
+     * per-call `optimistic` path uses), so the multi-query patch rebases onto
+     * incoming deltas and drops gaplessly on its commit cursor — its `confirm` /
+     * `rollback` closures are appended to the mutation's settle lists. A throwing
+     * callback unwinds its own partial writes — LIFO over just the rollbacks it
+     * produced — and is swallowed, so a buggy optimistic update can never fail the
+     * mutation or leave a partial patch live.
      */
     private applyOptimisticUpdate<F extends FunctionReference>(
         optimisticUpdate: OptimisticUpdate<ArgsOf<F>>,
         args: ArgsOf<F>,
         shardKey: string | undefined,
         optimisticRollbacks: (() => void)[],
+        optimisticConfirms: ((commitCursor: number | undefined) => void)[],
     ): void {
-        const { rollbacks, store } = createLocalStore(this.subscriptions, shardKey, writeOptimisticToState, stableStringify);
+        const { confirms, rollbacks, store } = createLocalStore(this.subscriptions, shardKey, stableStringify);
 
         try {
             optimisticUpdate(store, args);
@@ -2287,6 +2659,7 @@ class LunoraClient {
         }
 
         optimisticRollbacks.push(...rollbacks);
+        optimisticConfirms.push(...confirms);
     }
 
     private getConnection(shardKey: string | undefined): ShardConnection | undefined {
@@ -2299,6 +2672,7 @@ class LunoraClient {
 
         if (!conn) {
             conn = {
+                connectTimer: undefined,
                 heartbeatTimer: undefined,
                 pendingUnsubscribes: [],
                 reconnect: createReconnect(this.reconnectOptions),
@@ -2342,7 +2716,7 @@ class LunoraClient {
      * so a mutation the server already committed returns its cached result
      * instead of running twice.
      */
-    private rpcRequestHeaders(flags: { attachBookmark?: boolean; mutationId?: string }): Record<string, string> {
+    private rpcRequestHeaders(flags: { attachBookmark?: boolean; clientId?: string; clientSeq?: number; mutationId?: string }): Record<string, string> {
         const headers: Record<string, string> = { "content-type": "application/json" };
 
         if (this.authToken) {
@@ -2351,6 +2725,17 @@ class LunoraClient {
 
         if (flags.mutationId) {
             headers["x-lunora-mutation-id"] = flags.mutationId;
+        }
+
+        // Custom-mutator push protocol (server reads these in `classifyClientMutation`):
+        // the per-client identity + the monotonic per-client sequence that drives
+        // the `__client_watermark` advance.
+        if (flags.clientId !== undefined) {
+            headers["x-lunora-client-id"] = flags.clientId;
+        }
+
+        if (flags.clientSeq !== undefined) {
+            headers["x-lunora-client-seq"] = flags.clientSeq.toString();
         }
 
         if (flags.attachBookmark) {
@@ -2368,7 +2753,17 @@ class LunoraClient {
         functionPath: string,
         args: Record<string, unknown>,
         shardKey: string | undefined,
-        flags: { attachBookmark?: boolean; captureBookmark?: boolean; mutationId?: string } = {},
+        flags: {
+            attachBookmark?: boolean;
+            captureBookmark?: boolean;
+            clientId?: string;
+            clientSeq?: number;
+            mutationId?: string;
+            /** Invoked on a successful response with the server's echoed commit CDC cursor (if any) — gates per-call optimistic-layer drops. */
+            onCommitCursor?: (commitCursor: number | undefined) => void;
+            /** Invoked on a successful response with the server's echoed custom-mutator watermark (if any). */
+            onMutationAck?: (lastMutationId: number | undefined) => void;
+        } = {},
     ): Promise<unknown> {
         if (!this.fetchImpl) {
             throw new Error("LunoraClient: no `fetch` implementation available");
@@ -2415,6 +2810,9 @@ class LunoraClient {
 
             throw new Error(`LunoraClient: request failed (status ${response.status.toString()}${statusText})`);
         }
+
+        flags.onMutationAck?.(body.lastMutationId);
+        flags.onCommitCursor?.(body.commitCursor);
 
         return body.result;
     }
@@ -2539,10 +2937,27 @@ class LunoraClient {
         const context = this.effectiveConnectionContext(connectionKey(conn.shardKey));
 
         sendOn(conn, {
+            // Lets the server scope this connection's `__client_watermark` so
+            // custom-mutator pokes can echo this client's `lastMutationId`.
+            clientId: this.clientId,
             id: "connect",
             type: "connect",
             ...(context === undefined ? {} : { context }),
         });
+    }
+
+    /**
+     * Re-send every shape subscription bound to `shardKey` over its (now open)
+     * socket. Each frame carries the shape's last applied checkpoint, so the
+     * server resumes from it — or re-seeds when the cursor fell below CDC
+     * retention or the epoch forked.
+     */
+    private resendShapeSubscriptions(shardKey: string | undefined): void {
+        for (const state of this.shapeSubscriptions.values()) {
+            if (connectionKey(state.shardKey) === connectionKey(shardKey)) {
+                this.sendShapeSubscribeIfOpen(state);
+            }
+        }
     }
 
     private ensureSocket(shardKey: string | undefined): void {
@@ -2563,7 +2978,45 @@ class LunoraClient {
 
         conn.socket = socket;
 
+        // Fail-fast connect timeout: if the handshake doesn't reach `open` within
+        // `connectTimeoutMs` (a hung proxy / cold worker that never upgrades),
+        // force-close the socket so `close` → `handleDisconnect` arms the normal
+        // reconnect/backoff and surfaces `offline` — instead of the live channel
+        // hanging on the browser's much longer default. Cleared on `open`/disconnect.
+        if (this.connectTimeoutMs > 0) {
+            conn.connectTimer = setTimeout(() => {
+                conn.connectTimer = undefined;
+
+                // Only act if THIS socket is still the connection's current,
+                // still-connecting socket. A newer reconnect socket (or an
+                // already-resolved open/close) must be left untouched.
+                if (conn.socket !== socket || conn.wsState !== "connecting") {
+                    return;
+                }
+
+                try {
+                    socket.close();
+                } catch {
+                    /* a stuck socket may throw on close — the disconnect below still arms reconnect */
+                }
+
+                this.handleDisconnect(conn);
+            }, this.connectTimeoutMs);
+        }
+
         socket.addEventListener("open", (): void => {
+            // Ignore a late event from a socket that's no longer the connection's
+            // current one — a timed-out/closed socket must never resurrect itself
+            // or stomp the state of the newer socket that replaced it.
+            if (conn.socket !== socket) {
+                return;
+            }
+
+            if (conn.connectTimer !== undefined) {
+                clearTimeout(conn.connectTimer);
+                conn.connectTimer = undefined;
+            }
+
             conn.wsState = "open";
             conn.wasEverConnected = true;
             conn.reconnect.reset();
@@ -2583,14 +3036,19 @@ class LunoraClient {
                 }
             }
 
+            // Re-send shape subscriptions bound to this shard. Each carries its
+            // last applied checkpoint, so the server resumes (or re-seeds when the
+            // cursor fell below retention / the epoch forked).
+            this.resendShapeSubscriptions(shardKey);
+
             // Flush any unsubscribes that piled up while the socket was down.
             if (conn.pendingUnsubscribes.length > 0) {
                 const pending = conn.pendingUnsubscribes;
 
                 conn.pendingUnsubscribes = [];
 
-                for (const id of pending) {
-                    sendOn(conn, { id, type: "unsubscribe" });
+                for (const { id, type } of pending) {
+                    sendOn(conn, { id, type });
                 }
             }
 
@@ -2628,6 +3086,13 @@ class LunoraClient {
         });
 
         socket.addEventListener("close", (event?: { code?: number }): void => {
+            // Ignore a late close from a socket the connection already moved past
+            // (e.g. the fail-fast timeout force-closed it and a reconnect already
+            // built a newer socket). Acting on it would tear down the live socket.
+            if (conn.socket !== socket) {
+                return;
+            }
+
             // Close code 4001 is the server's `token_expired` signal: notify
             // listeners so the app can refresh its credential before the
             // (always-armed) reconnect re-resolves identity. The event is
@@ -2640,6 +3105,12 @@ class LunoraClient {
         });
 
         socket.addEventListener("error", (): void => {
+            // Ignore a late error from a superseded socket (see `close` above):
+            // only the connection's current socket may drive a disconnect.
+            if (conn.socket !== socket) {
+                return;
+            }
+
             // Some WebSocket implementations (notably misbehaving proxies and
             // certain test doubles) fire `error` without a follow-up `close`.
             // Treat error in `connecting`/`open` as a disconnect ourselves to
@@ -2666,6 +3137,14 @@ class LunoraClient {
         // the open/close/error handlers all observe the same state machine.
         /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place */
         this.stopHeartbeat(conn);
+
+        // Cancel the fail-fast connect timer: a `close`/`error` reached us before
+        // (or because of) the timeout, so the reconnect path below owns recovery.
+        if (conn.connectTimer !== undefined) {
+            clearTimeout(conn.connectTimer);
+            conn.connectTimer = undefined;
+        }
+
         conn.socket = undefined;
         conn.wsState = "idle";
         this.emitConnectionStatus();
@@ -2762,6 +3241,24 @@ class LunoraClient {
         });
     }
 
+    private sendShapeSubscribeIfOpen(state: ShapeSubscriptionState): void {
+        const conn = this.getConnection(state.shardKey);
+
+        if (conn?.wsState !== "open") {
+            return;
+        }
+
+        sendOn(conn, {
+            id: state.id,
+            shape: { name: state.name, ...(state.args === undefined ? {} : { args: state.args }) },
+            type: "shape_subscribe",
+            // Resume from the last applied checkpoint when we hold one; a cold
+            // subscribe omits it and the server seeds the full membership.
+            ...(state.serverCursor === undefined ? {} : { sinceCheckpoint: state.serverCursor }),
+            ...(state.serverEpoch === undefined ? {} : { sinceEpoch: state.serverEpoch }),
+        });
+    }
+
     private handleServerMessage(raw: unknown, shardKey?: string): void {
         const text = decodeServerFrame(raw);
 
@@ -2811,8 +3308,28 @@ class LunoraClient {
 
                 break;
             }
+            case "pokeEnd": {
+                this.handlePokeEnd(message);
+
+                break;
+            }
+            case "pokePart": {
+                this.handlePokePart(message);
+
+                break;
+            }
+            case "pokeStart": {
+                this.handlePokeStart(message);
+
+                break;
+            }
             case "resume": {
                 this.handleResumeMessage(message);
+
+                break;
+            }
+            case "settled": {
+                this.handleSettledMessage(message);
 
                 break;
             }
@@ -2859,14 +3376,131 @@ class LunoraClient {
         const state = id === undefined ? undefined : this.subscriptions.getById(id);
 
         if (state) {
-            const error = buildSubscriptionError(message);
+            fanSubscriptionError(state.errorCallbacks, buildSubscriptionError(message));
 
-            for (const errorCallback of state.errorCallbacks) {
-                try {
-                    errorCallback(error);
-                } catch {
-                    /* user callback threw — ignore */
-                }
+            return;
+        }
+
+        // A shape subscription is keyed in its own map (`shape_*` ids), so the
+        // lookup above misses it. Without this a rejected `shape_subscribe`
+        // (unknown shape, RLS-denied, cross-shard-invalid) would never reach the
+        // subscriber's `onError` and the shape would silently hang with no data.
+        const shapeState = id === undefined ? undefined : this.shapeSubscriptions.get(id);
+
+        if (shapeState) {
+            fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(message));
+        }
+    }
+
+    private handlePokeStart(message: ServerPokeStartMessage): void {
+        // A buffer is dropped at its `pokeEnd`; one whose socket drops mid-poke
+        // (no `pokeEnd`) is abandoned and the server re-seeds on resume, so it
+        // would otherwise linger forever. Bound the map by evicting the oldest
+        // entry (insertion order) once it exceeds the cap — abandoned buffers are
+        // always the oldest, and live pokes resolve within a few frames, so this
+        // only ever reclaims dead buffers in practice.
+        if (this.pokeBuffers.size >= LunoraClient.MAX_POKE_BUFFERS) {
+            const oldest = this.pokeBuffers.keys().next().value;
+
+            if (oldest !== undefined) {
+                this.pokeBuffers.delete(oldest);
+            }
+        }
+
+        // Open a buffer for this poke. Parts accumulate per shape and apply
+        // atomically at `pokeEnd`, so a socket dropping mid-poke leaves the view
+        // untouched and re-seeds on reconnect (no torn state).
+        this.pokeBuffers.set(message.pokeId, { baseCheckpoint: message.baseCheckpoint, epoch: message.epoch, lastMutationId: new Map(), parts: new Map() });
+    }
+
+    private handlePokePart(message: ServerPokePartMessage): void {
+        const buffer = this.pokeBuffers.get(message.pokeId);
+
+        if (!buffer) {
+            // No matching `pokeStart` (we connected mid-poke) — ignore; the
+            // server re-seeds the shape on the next subscribe.
+            return;
+        }
+
+        const existing = buffer.parts.get(message.shapeId) ?? [];
+
+        existing.push(...message.rowsPatch);
+        buffer.parts.set(message.shapeId, existing);
+
+        if (message.lastMutationId !== undefined) {
+            buffer.lastMutationId.set(message.shapeId, message.lastMutationId);
+        }
+    }
+
+    private handlePokeEnd(message: ServerPokeEndMessage): void {
+        const buffer = this.pokeBuffers.get(message.pokeId);
+
+        if (!buffer) {
+            return;
+        }
+
+        this.pokeBuffers.delete(message.pokeId);
+
+        for (const [shapeId, ops] of buffer.parts) {
+            const state = this.shapeSubscriptions.get(shapeId);
+
+            if (!state) {
+                continue;
+            }
+
+            // An epoch mismatch means the changelog timeline forked since we last
+            // applied (a reset/recycled DO); a base mismatch means this diff was
+            // computed against a checkpoint we're not actually at (a dropped poke
+            // / gap). Either way, splicing the incremental ops onto our view would
+            // corrupt it — so drop the local view, clear the cursor, SKIP the ops,
+            // and re-subscribe so the server re-seeds the membership from scratch.
+            const epochForked = buffer.epoch !== undefined && state.serverEpoch !== undefined && buffer.epoch !== state.serverEpoch;
+            const baseDiverged = buffer.baseCheckpoint !== undefined && state.serverCursor !== undefined && state.serverCursor !== buffer.baseCheckpoint;
+
+            if (epochForked || baseDiverged) {
+                state.rows.clear();
+                state.serverCursor = undefined;
+                state.serverEpoch = undefined;
+                this.emitShapeRows(state);
+                this.sendShapeSubscribeIfOpen(state);
+
+                continue;
+            }
+
+            applyRowOpsToView(state.rows, ops);
+
+            if (message.checkpoint !== undefined) {
+                state.serverCursor = message.checkpoint;
+            }
+
+            if (message.epoch !== undefined) {
+                state.serverEpoch = message.epoch;
+            }
+
+            const watermark = buffer.lastMutationId.get(shapeId);
+
+            if (watermark !== undefined) {
+                state.lastMutationId = watermark;
+            }
+
+            this.emitShapeRows(state);
+
+            // Surface the advanced watermark so a `@lunora/db` collection can drop
+            // the optimistic overlay for any mutation this poke has now synced.
+            state.onCheckpoint?.({ checkpoint: state.serverCursor, mutationId: state.lastMutationId });
+        }
+    }
+
+    /** Materialize a shape's keyed view to an array and invoke its callbacks. */
+    // eslint-disable-next-line class-methods-use-this -- a pure state→callback fan-out kept beside the shape-subscription pipeline it serves.
+    private emitShapeRows(state: ShapeSubscriptionState): void {
+        const rows = [...state.rows.values()];
+
+        for (const shapeCallback of state.callbacks) {
+            try {
+                shapeCallback(rows);
+            } catch {
+                /* user callback threw — ignore */
             }
         }
     }
@@ -2881,8 +3515,12 @@ class LunoraClient {
 
         const payload = this.resolveDataPayload(message, state);
 
-        state.lastValue = payload;
-        state.serverVersion += 1;
+        // `payload` is the new authoritative base. Update it first, then advance
+        // the cursor, so a layer whose write committed at/under this cursor is
+        // dropped (its effect is now in `payload`) before we re-fold. With no
+        // layers active (the common case) the displayed value is just `payload`,
+        // byte-identical to the historical behaviour.
+        state.serverBase = payload;
 
         // Advance the resume cursor + epoch when the frame carries them
         // (CDC-enabled shard); replayed as `sinceSeq` / `sinceEpoch` on the
@@ -2895,16 +3533,15 @@ class LunoraClient {
             state.serverEpoch = message.epoch;
         }
 
-        // Persist the new value to the durable read cache (debounced).
+        // Persist the authoritative server value (never the optimistic overlay)
+        // to the durable read cache (debounced).
         this.persistQueryValue(state);
 
-        for (const callback of state.callbacks) {
-            try {
-                callback(payload);
-            } catch {
-                /* user callback threw — ignore */
-            }
-        }
+        // Drop any optimistic layer the server has now confirmed (its commit cursor
+        // is at/under this frame's cursor), then display `serverBase` re-folded
+        // through whatever optimistic layers remain pending (rebasing).
+        dropConfirmedLayers(state, state.serverCursor);
+        notifySubscription(state, state.optimisticLayers.length === 0 ? payload : foldOptimistic(payload, state.optimisticLayers));
     }
 
     /**
@@ -2922,19 +3559,72 @@ class LunoraClient {
             return;
         }
 
+        this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+    }
+
+    /**
+     * Handle a `settled` frame: a write touched one of this subscription's read
+     * tables but produced a byte-identical result, so the server suppressed the
+     * data frame. Like {@link handleResumeMessage} the value didn't change — we
+     * advance the resume position and re-persist — but we ALSO surface the echoed
+     * custom-mutator watermark via `onCheckpoint` so a `@lunora/db` list
+     * collection drops the optimistic overlay for the confirmed write (otherwise
+     * its checkpoint gate, fed only by data frames, would hang forever). Sent
+     * only to custom-mutator clients; plain `useQuery` subscribers leave
+     * `onCheckpoint` unset and this is a near no-op.
+     */
+    private handleSettledMessage(message: ServerSettledMessage): void {
+        const state = this.subscriptions.getById(message.id);
+
+        if (!state) {
+            return;
+        }
+
+        this.ackAndAdvanceCursor(state, message.cursor, message.epoch);
+
+        if (message.lastMutationId !== undefined) {
+            state.lastMutationId = message.lastMutationId;
+        }
+
+        // Fan out to every registered subscriber (shared state — see
+        // SubscriptionState.checkpointCallbacks). A snapshot isn't needed: a
+        // checkpoint callback never (un)subscribes to this same state mid-flush.
+        for (const onCheckpoint of state.checkpointCallbacks) {
+            onCheckpoint({ checkpoint: state.serverCursor, mutationId: state.lastMutationId });
+        }
+    }
+
+    /**
+     * Mark `state` acked and, when the frame carries a newer cursor/epoch than
+     * the cached position, advance the resume watermark and re-persist. Shared by
+     * the `resume` and `settled` frame handlers — both acknowledge "nothing the
+     * client must re-render changed, but the resume position may have moved".
+     */
+    private ackAndAdvanceCursor(state: SubscriptionState, cursor: number | undefined, epoch: string | undefined): void {
+        /* eslint-disable no-param-reassign -- advance the shared subscription state in place (same pattern as the optimistic-update path above) */
         state.acked = true;
 
-        if ((message.cursor !== undefined && message.cursor !== state.serverCursor) || (message.epoch !== undefined && message.epoch !== state.serverEpoch)) {
-            if (message.cursor !== undefined) {
-                state.serverCursor = message.cursor;
+        if ((cursor !== undefined && cursor !== state.serverCursor) || (epoch !== undefined && epoch !== state.serverEpoch)) {
+            if (cursor !== undefined) {
+                state.serverCursor = cursor;
             }
 
-            if (message.epoch !== undefined) {
-                state.serverEpoch = message.epoch;
+            if (epoch !== undefined) {
+                state.serverEpoch = epoch;
             }
 
             this.persistQueryValue(state);
+
+            // A `resume`/`settled` frame advances the cursor without a value change
+            // — but a write whose result was byte-identical for this query still
+            // committed at/under this cursor, so its optimistic layer is now
+            // confirmed. Sweep confirmed layers here too (not just on `data`
+            // frames), or a no-visible-change write would leave its overlay stuck.
+            if (dropConfirmedLayers(state, state.serverCursor)) {
+                notifySubscription(state, foldOptimistic(state.serverBase, state.optimisticLayers));
+            }
         }
+        /* eslint-enable no-param-reassign */
     }
 
     /**
@@ -2957,8 +3647,12 @@ class LunoraClient {
 
         const { delta } = message;
 
-        if (isMutationDelta(delta) && state.lastValue !== undefined) {
-            const merged = applyDelta(state.lastValue, delta);
+        // Merge into the authoritative `serverBase`, NOT the displayed `lastValue`
+        // (which may carry an optimistic overlay) — a delta describes a change to
+        // server truth, re-folded under the overlay afterwards. With no optimistic
+        // layers active `serverBase === lastValue`, so this is the historical path.
+        if (isMutationDelta(delta) && state.serverBase !== undefined) {
+            const merged = applyDelta(state.serverBase, delta);
 
             if (merged !== undefined) {
                 return merged;
@@ -2990,13 +3684,7 @@ class LunoraClient {
 
     /** Notify every {@link onTokenExpired} listener (best-effort, listener throws swallowed). */
     private notifyTokenExpired(): void {
-        for (const listener of this.tokenExpiredListeners) {
-            try {
-                listener();
-            } catch {
-                /* listener threw — ignore */
-            }
-        }
+        this.tokenExpiredListeners.emit();
     }
 
     private handleCompleteMessage(id: string): void {
@@ -3079,6 +3767,7 @@ class LunoraClient {
 
             (error as Error & { code?: string }).code = "OFFLINE_IDENTITY_CHANGED";
             item.reject(error);
+            this.emitItemSettled(item, "rejected", error);
         }
 
         this.clearQueryCacheForIdentityChange();
@@ -3151,6 +3840,7 @@ class LunoraClient {
 
                 (error as Error & { code?: string }).code = "OFFLINE_IDENTITY_CHANGED";
                 item.reject(error);
+                this.emitItemSettled(item, "rejected", error);
 
                 continue;
             }
@@ -3161,11 +3851,23 @@ class LunoraClient {
                 // Replay under the write's stable id so the server dedups a
                 // mutation it already committed (e.g. the response was lost on the
                 // first send) — exactly-once rather than at-least-once.
+                let commitCursor: number | undefined;
                 // eslint-disable-next-line no-await-in-loop -- sequential replay preserves the FIFO order callers depend on (see above)
-                const value = await this.rpc(item.functionPath, item.args, item.shardKey, { captureBookmark: true, mutationId: item.id });
+                const value = await this.rpc(item.functionPath, item.args, item.shardKey, {
+                    captureBookmark: true,
+                    mutationId: item.id,
+                    onCommitCursor: (cursor) => {
+                        commitCursor = cursor;
+                    },
+                });
 
                 this.unpersist(item.id);
+                // Confirm the optimistic layer against the replay's commit cursor
+                // BEFORE resolving, so the gapless drop is in place when the awaiter
+                // (and any confirming frame) observes the settle.
+                item.onCommit?.(commitCursor);
                 item.resolve(value);
+                this.emitItemSettled(item, "committed");
             } catch (error) {
                 // Only a *coded* error means the server reached a verdict on a
                 // mutation it received: replaying would re-trigger the same
@@ -3176,6 +3878,7 @@ class LunoraClient {
                 if ((error as { code?: string }).code !== undefined) {
                     this.unpersist(item.id);
                     item.reject(error);
+                    this.emitItemSettled(item, "rejected", error);
 
                     continue;
                 }
@@ -3193,4 +3896,4 @@ class LunoraClient {
 }
 
 export { LunoraClient };
-export type { ConnectionStatus, MutationCallOptions };
+export type { ConnectionStatus, MutationCallOptions, MutationSettledEvent, SyncWatermark };

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/ai",
-    "version": "0.0.0",
+    "version": "1.0.0-alpha.3",
     "description": "Workers AI helper for Lunora: provider-agnostic AI SDK access from functions, Workers AI by default",
     "keywords": [
         "ai",
@@ -26,7 +26,7 @@
         "directory": "packages/ai"
     },
     "files": [
-        "dist",
+        "./dist",
         "__assets__",
         "README.md",
         "LICENSE.md"
@@ -43,6 +43,9 @@
         },
         "./package.json": "./package.json"
     },
+    "publishConfig": {
+        "access": "public"
+    },
     "scripts": {
         "build": "pnpm exec packem build --development",
         "build:prod": "pnpm exec packem build --production",
@@ -52,7 +55,10 @@
         "lint:prettier:fix": "pnpm exec prettier --write .",
         "lint:types": "pnpm exec tsc --noEmit",
         "test": "pnpm exec vitest run",
-        "test:coverage": "pnpm exec vitest run --coverage"
+        "test:coverage": "pnpm exec vitest run --coverage",
+        "fallow:audit": "fallow audit",
+        "fallow:dead-code": "fallow dead-code",
+        "fallow:health": "fallow health --score"
     },
     "dependencies": {
         "ai": "catalog:ai",
@@ -67,6 +73,7 @@
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test",
         "wrangler": "catalog:cloudflare"
